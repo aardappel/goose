@@ -1,5 +1,5 @@
-// Goose compiler — the blessed packages (docs/design/packages.md §4.5) and
-// the ones compiled into this compiler (§7.1): the table src/blessed.txt,
+// Goose compiler — the blessed packages (docs/packages.md §2) and the ones
+// compiled into this compiler (docs/implementation.md §1): the table src/blessed.txt,
 // embedded at the compiler's build, and what cmake/package.cmake built in,
 // each with a symbol table for JIT runs, where its sources are, and where
 // the response file a program using it links was written.
@@ -110,6 +110,7 @@ inline string AbsoluteLinkFile(const string &rsp, const string &pkgname, const s
             item = (dir / path).lexically_normal().generic_string();
         Append(out, item.find(' ') != string::npos ? cat("\"", item, "\"") : item, "\n");
     }
+    out = ResponseFileText(out, style);
     auto dest = cat(GooseHome(), "/build/builtin/", pkgname, "-", Hex8(dir.generic_string()),
                     "/link-", style, ".rsp");
     string old;

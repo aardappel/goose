@@ -1,5 +1,4 @@
-// error: references may only be passed down, not stored, inside a recursive cycle
-// error: passes v rooted differently from the cycle's entry call
+// error: storing a reference rooted at v, which does not outlive the destination
 // The back edge reads v off a pool handed to the cycle whose holders refer
 // into `inner`, which dies before `keep`, where the cycle keeps v (§7.8,
 // §9.2).

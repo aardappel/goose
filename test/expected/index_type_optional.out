@@ -1,0 +1,19 @@
+15 0
+2 null
+3 -1000 1001
+4
+0 null
+true false true true false false true false
+0 1
+0
+Tree { null, null, 0 }
+Tree { 4, 0, 0 }
+[null, null, 4, null]
+[null, null, null, 0]
+null Tree { null, null, 0 } Paint { null, 1 }
+[null, null, null]
+Paint { 2, 1 } 20
+5
+6 0,null
+true [Tree { 4, 0, 0 }, Tree { null, null, 7 }]
+false 0

@@ -18,7 +18,7 @@
 #include <stdint.h>
 #include <string.h>
 
-typedef struct {
+typedef struct gs_stack {
     uint8_t *top;
 } gs_stack;
 

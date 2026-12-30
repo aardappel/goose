@@ -1,4 +1,4 @@
-// Namespace aliases (docs/design/namespaces.md): `namespace im = image;`
+// Namespace aliases (spec §11.1): `namespace im = image;`
 // reads `im::x` as `image::x`, in this file alone. An alias stands for the
 // namespace wherever a qualified name may be written: an expression, a type,
 // a variant, a pool, a match pattern's constant and `return ... from`. The

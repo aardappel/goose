@@ -14,11 +14,13 @@ python docs/site/build.py --out build/site --check
 The command needs pandoc 2.11 or later on PATH. The pages are written to
 `build/site`; open `build/site/index.html` in a browser. `--check` verifies
 every internal link and fragment of the built site, including the `spec §`
-links between documents, and fails on a broken one.
+links between documents and the URLs in the generated search index, and
+fails on a broken one, so the check covers the search index on every build.
 
 | File | Role |
 |---|---|
 | `build.py` | lists the pages, runs pandoc on each, copies the logo, the extension and `docs/html`, checks the links |
+| `generate_search.py` | reads the Markdown files and builds the section search index with Pandoc-compatible heading IDs |
 | `template.html` | the page: a top bar, a sidebar table of contents, the text |
 | `style.css` | the only stylesheet |
 | `links.lua` | a pandoc filter: `.md` links become `.html`, `.goose` links point to the sample pages, and the `<details>` table of contents each file carries for GitHub is dropped in favour of the sidebar |

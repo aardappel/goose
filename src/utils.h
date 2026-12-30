@@ -14,12 +14,13 @@ inline void CatOne(string &s, bool v)          { s += v ? "true" : "false"; }
 // overloads leaves it ambiguous on one platform or the other.
 template<typename T> requires (is_integral_v<T> && !is_same_v<T, char> && !is_same_v<T, bool>)
 void CatOne(string &s, T v)                    { s += to_string(v); }
-inline void CatOne(string &s, double v) {
+template<typename T> requires is_floating_point_v<T>
+inline void CatFloat(string &s, T v) {
     // The spellings Goose programs print (§3.7), whatever the C library's.
     if (v != v) { s += "nan"; return; }
     if (std::isinf(v)) { s += v > 0 ? "inf" : "-inf"; return; }
-    // The runtime's text (gs_fmt_f64): the fewest significant digits that
-    // read back as v and the nearest of those, which to_chars finds as well,
+    // The runtime's text (gs_fmt_f64 / gs_fmt_f32): the fewest significant digits
+    // that read back as v and the nearest of those, which to_chars finds as well,
     // laid out as %g lays them out at a precision of max(15, digits): in
     // exponent form below 1e-4 or from that power of ten up, else
     // positionally, with .0 on a whole number.
@@ -43,6 +44,7 @@ inline void CatOne(string &s, double v) {
     s += '.';
     s += n > x + 1 ? dig.substr(x + 1) : "0";
 }
+inline void CatOne(string &s, double v) { CatFloat(s, v); }
 
 template<typename... Ts> void Append(string &s, const Ts &...args) {
     (CatOne(s, args), ...);
@@ -94,6 +96,10 @@ struct Diagnostic {
     struct Related { DiagLoc where; string message; };
     vector<Related> related;
     string text;                // As the terminal shows it.
+    // The declaration to change for what the error refuses to be allowed,
+    // which an editor offers to do: the name, a view into its source, of a
+    // `let` to make a `var`, or of a by-value binder to put an `&` before.
+    struct Fix { string_view name; bool byref = false; } fix;
 };
 
 // The text the terminal shows for d: `file:line: error: message` (the message
@@ -114,7 +120,8 @@ inline string RenderDiagnostic(const Diagnostic &d, string_view filename, string
         if (ln == w.line) {
             auto end = p;
             while (end < e && *end != '\n' && *end != '\r') end++;
-            Append(s, "\n", string_view(p, (size_t)(end - p)));
+            s += '\n';
+            for (auto q = p; q < end; q++) s += *q ? *q : ' ';
             if (w.col > 0 && w.col - 1 <= end - p) {
                 s += '\n';
                 for (auto q = p; q < p + w.col - 1; q++) s += *q == '\t' ? '\t' : ' ';

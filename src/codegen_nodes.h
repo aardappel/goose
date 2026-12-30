@@ -38,6 +38,7 @@ inline string FltLit::CgX(CodeGen &) {
 inline string BoolLit::CgX(CodeGen &) { return val ? "1" : "0"; }
 
 inline string NullLit::CgX(CodeGen &cg) {
+    if (exprtype && IsIndexOpt(exprtype)) return cg.IndexNullX(exprtype);
     if (exprtype && exprtype->kind == TY_REF && cg.IsResz(exprtype->ref->sub)) {
         auto t = cg.T();
         cg.L("gs_rref ", t, " = { 0, 0 };");
@@ -64,6 +65,7 @@ inline string StrLit::CgX(CodeGen &cg) {
 }
 
 inline string Ident::CgX(CodeGen &cg) {
+    if (genericint) return CodeGen::IntStr(*genericint);
     assert(vdef);   // Named-function values never reach runtime.
     auto x = cg.LoadLoc(cg.VarLoc(vdef), exprtype, line);
     // A struct moved out of its variable leaves the linear values there empty
@@ -208,6 +210,12 @@ inline string Binary::CgX(CodeGen &cg) {
             } else {
                 x = cg.GenX(other);
             }
+            if (ot->kind == TY_INT) {
+                // An optional index, or one narrowed: a null of its width.
+                auto null = lnull ? left : right;
+                if (IsIndexOpt(null->exprtype)) ot = null->exprtype;
+                return cat("(", x, op == T_EQ ? " == " : " != ", cg.IndexNullX(ot), ")");
+            }
             auto addr = ot->kind == TY_REF && cg.IsResz(ot->ref->sub)
                             ? cat(x, ".hdr") : x;
             return cat("(", addr, op == T_EQ ? " == NULL)" : " != NULL)");
@@ -296,7 +304,10 @@ inline string Binary::CgX(CodeGen &cg) {
         r = value(right);
     } else {
         // Copyable fixed operands are read before later statements (§2).
-        l = cg.GenOperandVal(left, cg.HasStmts(right));
+        // A hoisted divisor can select the failure arm of FixedDivX
+        // without using the dividend. Its own checks must run first.
+        auto loopdiv = (op == T_DIV || op == T_MOD) && lt->kind == TY_INT && !cg.divmagic.empty();
+        l = cg.GenOperandVal(left, loopdiv || cg.HasStmts(right));
         r = cg.GenVal(right);
     }
     if (exprtype && (exprtype->kind == TY_STRUCT || exprtype->kind == TY_ARRAY))
@@ -312,7 +323,7 @@ inline string Binary::CgX(CodeGen &cg) {
         case T_PLUS: case T_MINUS: case T_MUL: case T_DIV: case T_MOD: {
             // Elementwise math on identical struct/fixed-array types (§6.1).
             if (!isint && !isflt) return cg.GenElemwise(this, l, r);
-            auto x = [&] { return cg.ArithX(op, lt, l, r, line, nonneg); };
+            auto x = [&] { return cg.ArithX(op, lt, l, r, line, nonneg, safediv); };
             CodeGen::Division dv;
             return CodeGen::AsDivision(this, dv) ? cg.FixedDivX(dv, l, x, line) : x();
         }
@@ -397,12 +408,12 @@ inline string AsCast::CgX(CodeGen &cg) {
     if (tt->kind == TY_INT) {
         auto is = tt->intstorage;
         auto tct = cg.IntCT(is);
-        auto named = [&] { return cat("\"", IntStorageName(is), "\", ", cg.LocArgs(line)); };
+        auto named = [&] { return cat("\"", IntStorageName(is), "\", ", cg.DebugLocArgs(line)); };
         if (st->kind == TY_FLT) {
             if (unchecked) return cat("(", tct, ")gs_f2iwrap(", x, ")");
             auto f32 = IsF32(st) ? "1" : "0";
             if (is == IS_U64)
-                return cat("(uint64_t)GS_F2U(", x, ", ", f32, ", ", cg.LocArgs(line), ")");
+                return cat("(uint64_t)GS_F2U(", x, ", ", f32, ", ", cg.DebugLocArgs(line), ")");
             auto [lo, hi] = IntRange(is);
             return cat("(", tct, ")GS_F2I(", x, ", ", f32, ", ", cg.IntStr(lo), ", ",
                        cg.IntStr(hi), ", ", named(), ")");
@@ -429,6 +440,7 @@ inline string AsCast::CgX(CodeGen &cg) {
 }
 
 inline string Call::CgX(CodeGen &cg) {
+    if (lowered) return cg.GenX(lowered);
     // A result adapted to an ADT converts into a temporary (CgAny).
     if (cg.AdtFrom(this)) return cg.CtlValX(this);
     auto rets = cg.EmitCall(this, Dst {});
@@ -463,6 +475,7 @@ inline string Return::CgX(CodeGen &cg) { return cg.DivergeX(this); }
 inline string Break::CgX(CodeGen &cg) { return cg.DivergeX(this); }
 inline string Continue::CgX(CodeGen &cg) { return cg.DivergeX(this); }
 inline string Defer::CgX(CodeGen &cg) { cg.Fail(line, "internal: Defer as value"); }
+inline string Yield::CgX(CodeGen &cg) { return cg.GenYield(this); }
 inline string RangeExpr::CgX(CodeGen &cg) { cg.Fail(line, "internal: RangeExpr as value"); }
 inline string FunVal::CgX(CodeGen &cg) { cg.Fail(line, "internal: FunVal as value"); }
 inline string SelfRef::CgX(CodeGen &cg) { cg.Fail(line, "internal: self as value"); }
@@ -527,7 +540,10 @@ inline void IfExpr::CgAny(CodeGen &cg, const Dst &d) {
     }
     if (hoist) {
         auto ct = cg.T();
-        cg.L("uint8_t ", ct, " = (uint8_t)(", c, ");");
+        // An optional's truth is its reference, whose address a cast alone
+        // would cut to its low byte.
+        cg.L("uint8_t ", ct, " = (uint8_t)(", c,
+             cond->exprtype->kind == TY_BOOL ? ");" : " != 0);");
         c = ct;
         cg.EmitHoistedCheck(ta, ea, c);
         ta->nobc = ea->nobc = true;
@@ -690,7 +706,7 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
         cg.L("} break;");
     }
     if (!haswild)
-        cg.L("default: GS_UNREACHABLE(", cg.LocArgs(line), ");");
+        cg.L("default: GS_UNREACHABLE(", cg.DebugLocArgs(line), ");");
     cg.L("}");
     cg.termjump = false;
 }
@@ -769,26 +785,6 @@ inline void InlineBlock::CgAny(CodeGen &cg, const Dst &d) {
             return;
         }
     }
-    // A return builds its value at d before the body's defer bodies run
-    // (§6.6), and they may read what d names. Unless d is fresh, it gets the
-    // value once the body is done, as from a call that is not inlined (§7.3).
-    if (d.k == DK_LVALUE && !d.fresh && !d.pool) {
-        auto defers = false;
-        function<void(Node *)> walk = [&](Node *n) {
-            if (!n || defers || Is<FnDecl>(n)) return;
-            defers = Is<Defer>(n) != nullptr;
-            RunChildren(n, walk);
-        };
-        walk(body);
-        if (defers) {
-            auto t = d.t ? d.t : exprtype;
-            auto tmp = cg.T();
-            cg.FixedLocal(t, tmp);
-            EmitBody(cg, cg.FreshLv(tmp, t));
-            cg.L(d.s, " = ", tmp, ";");
-            return;
-        }
-    }
     EmitBody(cg, d);
 }
 
@@ -800,9 +796,10 @@ inline void InlineBlock::EmitBody(CodeGen &cg, const Dst &d) {
     // The callee's own locals and statement temporaries keep their ordinary
     // inner scopes.
     auto first = cg.GenInlineArgs(body);
+    if (sf->iscororesult) cg.MayAbort(line, AB_RESULT);
     cg.PushSc(CodeGen::SC_IB);
     auto si = (int)cg.cscopes.size() - 1;
-    cg.cscopes[si].ibsf = sf;
+    cg.cscopes[si].ib = this;
     cg.cscopes[si].brklbl = cg.Lbl();
     cg.PushSc(CodeGen::SC_PLAIN);
     cg.L("{");
@@ -829,20 +826,11 @@ inline void InlineBlock::EmitBody(CodeGen &cg, const Dst &d) {
     cg.termjump = false;
 }
 
-// Whether a call of user code never resumes its caller (FnRecord::mayreturn):
-// its callee, or every case of a dispatch, aborts, loops forever or returns
-// from a function around the caller.
-inline bool CodeGen::NeverReturns(Call *c) {
-    if (c->builtin >= 0 || c->fvbody) return false;
-    auto never = [](const FnSpec *s) { return s && !s->record.mayreturn; };
-    if (!c->dispatch.empty()) return all_of(c->dispatch.begin(), c->dispatch.end(), never);
-    return never(c->spec);
-}
-
 inline void Call::CgAny(CodeGen &cg, const Dst &d) {
+    if (lowered) return cg.GenAny(lowered, d);
     // A call that does not return fits any destination, whatever result type
     // it declares (§7.3): its value never exists, so nothing is stored.
-    if (d.k != DK_DISCARD && cg.NeverReturns(this)) {
+    if (d.k != DK_DISCARD && NeverReturns()) {
         cg.EmitCall(this, Dst {});
         return;
     }
@@ -937,6 +925,10 @@ inline void Return::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
 inline void Break::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
 inline void Continue::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
 inline void Defer::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
+inline void Yield::CgAny(CodeGen &cg, const Dst &d) {
+    if (cg.IsVoidT(exprtype) || d.k == DK_DISCARD) cg.GenYield(this);
+    else cg.LeafAny(this, d);
+}
 inline void FunVal::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: FunVal emitted"); }
 inline void SelfRef::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: self emitted"); }
 inline void VarDecl::CgAny(CodeGen &cg, const Dst &) { cg.GenStmt2(this); }
@@ -973,10 +965,19 @@ inline void VarDecl::CgStmt(CodeGen &cg) {
         cg.BindLocal(defs[i], i < inits.size() ? inits[i] : nullptr, !inline_arg);
 }
 
+static bool HasDefer(Node *n) {
+    if (!n || Is<FnDecl>(n)) return false;
+    if (Is<Defer>(n)) return true;
+    auto found = false;
+    RunChildren(n, [&](Node *c) { found = found || HasDefer(c); });
+    return found;
+}
+
 inline void Assign::CgStmt(CodeGen &cg) {
     // A plain store of a value that runs nothing (QuietValue) uses its
     // destination as soon as it is resolved.
     auto quiet = op == T_ASSIGN && !pointee && cg.QuietValue(rhs) && !cg.HasStmts(lval);
+    auto yields = HasYield(rhs);
     auto lv = quiet || !cg.StableDest(lval) ? cg.GenLocNow(lval) : cg.GenLoc(lval);
     if (pointee) cg.DerefLoc(lv);
     // Resolve the destination before the RHS can rebind a reference or
@@ -985,35 +986,48 @@ inline void Assign::CgStmt(CodeGen &cg) {
     // spells as `r.hdr->len` and `r.stk`. Stacks that top caching names
     // cannot move and keep their spelling, so the cached tops still apply.
     // A destination neither can move, or that a quiet value cannot move, is
-    // stored to as it is spelled (StableDest).
-    if (lv.val) {
-        if (!quiet && (lv.viaref || lv.ispref || !cg.StableDest(lval))) {
+    // stored to as it is spelled (StableDest). A yielding RHS suspends and
+    // resumes past anything declared ahead of it, so its destination is not
+    // pinned into a C temporary (CheckSuspension restricts it to a non-ref
+    // local or a `frame#` field path).
+    assert(!yields || (lv.val && !pointee && cg.StableDest(lval)));
+    if (!yields) {
+        if (lv.val) {
+            if (!quiet && (lv.viaref || lv.ispref || !cg.StableDest(lval))) {
+                auto p = cg.T();
+                cg.L(lv.ispref ? string("gs_pref") : cg.CT(lv.t), " *", p, " = &(", lv.s, ");");
+                lv.s = cat("(*", p, ")");
+            }
+        } else if (!cg.IsResz(lv.t)) {
             auto p = cg.T();
-            cg.L(lv.ispref ? string("gs_pref") : cg.CT(lv.t), " *", p, " = &(", lv.s, ");");
-            lv.s = cat("(*", p, ")");
+            cg.L("uint8_t *", p, " = ", lv.s, ";");
+            lv.s = p;
+        } else if (lv.viaref && !lv.lenlv.empty()) {
+            auto p = cg.T();
+            cg.L("gs_i64 *", p, " = &(", lv.lenlv, ");");
+            lv.lenlv = cat("(*", p, ")");
         }
-    } else if (!cg.IsResz(lv.t)) {
-        auto p = cg.T();
-        cg.L("uint8_t *", p, " = ", lv.s, ";");
-        lv.s = p;
-    } else if (lv.viaref && !lv.lenlv.empty()) {
-        auto p = cg.T();
-        cg.L("gs_i64 *", p, " = &(", lv.lenlv, ");");
-        lv.lenlv = cat("(*", p, ")");
-    }
-    if (lv.viaref && cg.IsResz(lv.t) && !lv.stk.empty() && !cg.CacheableStk(lv.stk)) {
-        auto s = cg.T();
-        cg.L("gs_stack *", s, " = ", lv.stk, ";");
-        lv.stk = s;
+        if (lv.viaref && cg.IsResz(lv.t) && !lv.stk.empty() && !cg.CacheableStk(lv.stk)) {
+            auto s = cg.T();
+            cg.L("gs_stack *", s, " = ", lv.stk, ";");
+            lv.stk = s;
+        }
     }
     if (op == T_DOTASSIGN) { cg.GenRebind(this, lv); return; }
     // Read the old value before the RHS runs, as for scalar compound math,
     // where the RHS runs statements that could change it. Aggregates use
     // the ordinary elementwise lowering, with both operands evaluated
     // before writing any member of the destination.
+    // A yielding RHS keeps this snapshot in the frame at each suspension
+    // (TypeCheck::CheckSuspension), independently of the target itself.
     if (op != T_ASSIGN) {
         assert(lv.val);
+        if (cg.IsVoidT(rhs->exprtype)) {   // It cannot complete (§7.3).
+            cg.GenAny(rhs, Dst {});
+            return;
+        }
         auto old = cg.HasStmts(rhs) ? cg.Snapshot(lv.t, lv.s) : lv.s;
+        if (coroold) cg.vnames[coroold] = old;
         if (lv.t->kind == TY_STRUCT || lv.t->kind == TY_ARRAY) {
             auto r = cg.GenPureVal(rhs);
             cg.GenElemwiseInto(lv.t, op, line, old, r, lv.s, false,
@@ -1025,7 +1039,9 @@ inline void Assign::CgStmt(CodeGen &cg) {
         // widening. A `/=` or `%=` divides by the magic number of a divisor a
         // loop fixed, as `/` and `%` do.
         auto r = cg.GenX(rhs);
-        auto x = [&] { return cg.ArithX(op, lv.t, old, r, line, false, old, cat("(", r, ")")); };
+        auto x = [&] {
+            return cg.ArithX(op, lv.t, old, r, line, false, safediv, old, cat("(", r, ")"));
+        };
         CodeGen::Division dv;
         cg.L(lv.s, " = ", CodeGen::AsDivision(this, dv) ? cg.FixedDivX(dv, old, x, line) : x(),
              ";");
@@ -1072,7 +1088,7 @@ inline void Assign::CgStmt(CodeGen &cg) {
         auto nn = cg.T();
         cg.L("int64_t ", nn, " = (int64_t)*(gs_u32 *)(", src, " + 4);");
         cg.L("if (", nn, " > ", cg.LimitedCap(lv), ") gs_abort(GS_E_CAPACITY, ",
-             cg.LocArgs(line), ");");
+             cg.LocArgs(line, AB_CAPACITY), ");");
         cg.L("*(gs_u32 *)((", lv.s, ") + 4) = (uint32_t)", nn, ";");
         cg.L("GS_MEMCPY((", lv.s, ") + 8, ", src, " + 8, (size_t)(", nn, " * ",
           cg.FixedSize(t->arr->sub), "));");
@@ -1088,7 +1104,16 @@ inline void Assign::CgStmt(CodeGen &cg) {
         else cg.L(lv.s, " = ", x, ";");
         return;
     }
-    cg.GenAny(rhs, Dst { DK_LVALUE, lv.s, lv.t });
+    // A block's exit value is complete before its defers run (§6.6), but
+    // the assignment happens after them. They can read or write the target.
+    if ((cg.IsCtl(rhs) || Is<Call>(rhs)) && HasDefer(rhs)) {
+        auto tmp = cg.T();
+        cg.FixedLocal(t, tmp);
+        cg.GenAny(rhs, cg.FreshLv(tmp, t));
+        cg.L(lv.s, " = ", tmp, ";");
+    } else {
+        cg.GenAny(rhs, Dst { DK_LVALUE, lv.s, lv.t });
+    }
 }
 
 inline void IncDec::CgStmt(CodeGen &cg) {
@@ -1129,8 +1154,14 @@ inline void While::CgStmt(CodeGen &cg) {
 }
 
 inline void ForLoop::CgStmt(CodeGen &cg) {
+    if (Outlined()) {
+        cg.GenParFork(this);
+        return;
+    }
+    if (suspends) return cg.GenCoroFor(this);
     if (cg.BulkDefaultLoop(this)) return;
     auto d = Dst {};
+    CodeGen::ReduceLocals accs(cg, this);
     CodeGen::ViewScope vs(cg, hoistrefs, hoistfields);
     auto iv = cg.LocalName(vdef);
     auto ix = idxdef ? cg.LocalName(idxdef) : "";
@@ -1151,6 +1182,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         auto hi = cg.GenX(r ? r->hi : iter);
         auto hiv = cg.T();
         cg.L(ict, " ", hiv, " = ", hi, ";");
+        CodeGen::ChunkScope checks(cg, this, lov, hiv);
         auto sepix = idxdef && idxdef->refwrite;
         auto gi = sepix ? cg.T() : ix;
         if (!gi.empty()) cg.L("int64_t ", gi, " = 0;");
@@ -1158,6 +1190,12 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         auto ctr = wide ? cg.T() : iv;
         auto nbinds = 0;
         auto bind = [&]() {
+            if (backwards) {
+                // Decrement only after the test: lov may be the type's minimum.
+                cg.L(ctr, "--;");
+                if (!gi.empty())
+                    cg.L(gi, " = (int64_t)((uint64_t)", ctr, " - (uint64_t)", lov, ");");
+            }
             auto rep = nbinds++ > 0;
             if (wide) {
                 if (rep) {
@@ -1185,8 +1223,27 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
                           cat(ctr, " < ", hiv), !whole);
             return;
         }
+        // A `simd for` the compiler makes the lanes of itself, where its body
+        // allows (codegen_spmd.h); elsewhere the C compiler's to vectorize.
+        if ((par & PF_SIMD) && gi.empty() && !wide) {
+            auto lit = r ? Is<IntLit>(r->lo) : nullptr;
+            auto fromzero = !r || (lit && !lit->uns && lit->val == 0);
+            if (!cg.SpmdLoop(this, ct, ctr, lov, hiv, fromzero, [&](const string &head, const string &) {
+                    cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
+                }).empty()) {
+                cg.spmdlowered = true;
+                cg.fnsimd = CodeGen::SL_LANES;
+                return;
+            }
+        } else if (par & PF_SIMD) {
+            cg.SpmdNote(this, cat("not lowered: a binder of a type of its own, or an index binder "
+                                  "(line ", line.line, ")"));
+        }
         cg.GenLoopBody(bind, body, d,
-            cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv, "; ", step, ") {"),
+            backwards
+                ? cat("for (", ict, " ", ctr, " = ", hiv, "; ", ctr, " > ", lov, "; ) {")
+                : cg.SimdHead(this, cat("for (", ict, " ", ctr, " = ", lov, "; ", ctr, " < ", hiv,
+                                        "; ", step, ") {")),
             nullptr, 0, { vdef, idxdef });
         return;
     }
@@ -1199,6 +1256,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     auto lv = cg.GenLoc(iter);
     if (lv.t->kind == TY_REF) cg.DerefLoc(lv);
     auto v = cg.ArrayView(lv);
+    CodeGen::ChunkScope checks(cg, this, "0", v.len);
     // Where BCE proved the body cannot resize it, both halves of the view are
     // loop-invariant. Only a length that is an actual memory load is worth
     // spelling as a local: that is the one the C backend cannot hoist for
@@ -1332,20 +1390,32 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         } else if (IsRelRef(v.elem)) {
             // A relative-reference element bound by value: the binding is the
             // decoded pointer, as indexing the array would give (§3.9).
-            auto fa = cg.T();
-            cg.L("uint8_t *", fa, " = (uint8_t *)&", elem, ";");
-            auto off = cg.T();
-            cg.L("int64_t ", off, " = (int64_t)*(", cg.RelCT(v.elem), " *)(", fa, ");");
-            auto target = cat("(", cg.CT(et), ")(", cg.RelTarget(v.elem, fa, off), ")");
-            if (v.elem->ref->optional)
-                cg.L(cg.CT(et), " ", iv, " = ", off, " ? ", target, " : NULL;");
-            else
-                cg.L(cg.CT(et), " ", iv, " = ", target, ";");
+            CodeGen::Loc el;
+            el.t = v.elem;
+            el.s = elem;
+            el.val = true;
+            auto vct = cg.CT(et), val = cg.LoadLoc(el, et, line);
+            cg.L(vct, " ", iv, " = ", val, ";");
         } else {
             cg.FixedLocal(et, iv, elem, true);
             cg.vnames[vdef] = iv;
         }
     };
+    // A `simd for` over a sequence, lowered where its body allows
+    // (codegen_spmd.h): the counter is the index, and the element at it the
+    // binder's.
+    if ((par & PF_SIMD) && !moves && !typedix && !held) {
+        if (!cg.SpmdLoop(this, cg.ast.inttypes[IS_I64], gi, "0", v.len, true, [&](const string &head, const string &) {
+                cg.GenLoopBody(bind, body, d, head, nullptr, 0, { vdef, idxdef });
+            }, &v).empty()) {
+            cg.spmdlowered = true;
+            cg.fnsimd = CodeGen::SL_LANES;
+            return;
+        }
+    } else if (par & PF_SIMD) {
+        cg.SpmdNote(this, cat("not lowered: a sequence that can move, or a binder of a type of its "
+                              "own (line ", line.line, ")"));
+    }
     // Blocks of iterations need the count fixed at entry: a length the body
     // cannot change, of elements that stay where they are. A loop known to
     // be shorter than two blocks is better off without them.
@@ -1379,11 +1449,11 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         cg.L("if (", v.len, " > 0) {");
         cg.ind++;
         cg.GenLoopBody(bind, body, d,
-            v.typedelems
+            cg.SimdHead(this, v.typedelems
                 ? cat("for (", cg.CT(v.elem), " *", endp, " = ", at, " + ", v.len, "; ", at,
                       " < ", endp, "; ", at, "++) {")
                 : cat("for (uint8_t *", endp, " = ", at, " + ", v.len, " * ", esz, "; ", at,
-                      " < ", endp, "; ", at, " += ", esz, ") {"),
+                      " < ", endp, "; ", at, " += ", esz, ") {")),
             nullptr, 0, { vdef, idxdef });
         cg.ind--;
         cg.L("}");
@@ -1392,14 +1462,18 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     cg.GenLoopBody([&]() {
         testlen();
         bind();
-    }, body, d, cat("for (int64_t ", gi, " = 0; ", gi, " < ", bound, "; ", gi, "++) {"),
+    }, body, d,
+       backwards ? cat("for (int64_t ", gi, " = ", v.len, "; ", gi, "-- > 0; ) {")
+                 : cg.SimdHead(this, cat("for (int64_t ", gi, " = 0; ", gi, " < ", bound, "; ", gi,
+                                         "++) {")),
        nullptr, 0, { vdef, idxdef });
 }
 
 inline void Return::CgStmt(CodeGen &cg) {
+    if (finishes) return cg.GenCoroFinish(this);
     // Exiting an inlined body?
     for (auto i = (int)cg.cscopes.size() - 1; i >= 0; i--) {
-        if (cg.cscopes[i].kind == CodeGen::SC_IB && cg.cscopes[i].ibsf == target) {
+        if (cg.cscopes[i].kind == CodeGen::SC_IB && cg.cscopes[i].ib->sf == target) {
             // A function with several results is never inlined (Optimizer::Scan).
             assert(vals.size() <= 1);
             if (!vals.empty()) cg.GenExitValue(vals[0], i);
@@ -1420,6 +1494,7 @@ inline void Return::CgStmt(CodeGen &cg) {
 
 inline void Break::CgStmt(CodeGen &cg) { cg.GenBreakPath(val); }
 inline void Defer::CgStmt(CodeGen &cg) { cg.RegisterDefer(this); }
+inline void Yield::CgStmt(CodeGen &cg) { cg.GenYield(this); }
 inline void Continue::CgStmt(CodeGen &cg) {
     auto si = -1;
     for (auto i = (int)cg.cscopes.size() - 1; i >= 0; i--) {

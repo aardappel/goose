@@ -1,43 +1,28 @@
 # Call location: `src_file()` and `src_line()`
 
-Status: implemented.
-
-A log line wants the file and the line of the call that wrote it. The
-parser already stores that on the call (`Line`, from `Parser::CurLine`).
-Codegen emits it as a constant, so inlining the function that received
-the value cannot move it. There is no macro and no stack walk.
-
-## Defaults
-
-A default is parsed in the function that declares it. `AddParamDefaults`
-clones that expression into the call, and the clone keeps the
-declaration's `Line`. A `src_file()` written as a default would then
-name the function's own file.
-
-The clone is checked in `InParamDefault`, whose frame records the call
-that left the argument out (`Frame::callline`). When that check resolves
-a call to the `src_file` or `src_line` builtin, `CheckBuiltin` sets the
-call's `Line` from the innermost parameter-default frame
-(`EachDefaultInPlace` follows where the call was written, not a body
-checked from the default). A function of the same spelling is not the
-builtin, so its line stays where it was parsed. `CheckCall` drops the
-inserted defaults and clones them again on the next check, so this runs
-on every insertion.
+A log line wants the file and the line of the call that wrote it.
+`src_file()` and `src_line()` give them
+([reference](../reference.md#src_file-and-src_line), spec §12): both are
+constants the compiler takes from the call it parsed, so there is no macro and
+no stack walk, and inlining cannot move them. As the default of a parameter
+they name the call that left the argument out:
 
 ```goose
 fn info(text: u8[:], file: u8[:] = src_file(), row: i64 = src_line()) {}
 ```
 
-`info("filled")` on line 4 of `fill.goose` is
-`info("filled", "fill.goose", 4)`. An argument the caller writes is
-kept.
+Nothing further is planned. This note records what was left out on purpose,
+for whoever wants to extend it.
 
-## The file string
-
-`src_file()` is the base name, the last path segment. Runtime aborts
-print the path `CodeGen::FileRef` stored, one static per source file.
-A log line does not: that path is whatever the compiler loaded, a home
-directory or a checkout, and it would be baked into the binary. The
-base name is one static per distinct string (`StrRaw`), shared by every
-call that names it. Two source files with the same base name are not
-distinguished. The column stays in the compiler.
+* **The path.** `src_file()` is the last segment of the source file's path.
+  A runtime abort prints the path the compiler loaded, which may be a home
+  directory or a checkout. In a log line that path would be baked into every
+  binary that logs. The price is that two source files with the same base name
+  cannot be told apart.
+* **The column.** It stays in the compiler. A diagnostic shows it, a program
+  cannot ask for it.
+* **The library's own failures** do not use these builtins. A check that fails
+  inside a standard library function reports the program's call into the
+  library through a hidden parameter
+  ([implementation §6.4](../implementation.md#64-the-calling-convention-c3)).
+  That location is not available to a program.

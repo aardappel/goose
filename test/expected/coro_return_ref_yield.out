@@ -1,0 +1,10 @@
+plain 1 true false 16
+opt_some 2 true false 22
+opt_null 2 true false true
+resz 3 true false 3 3
+opt_resz_some 1
+opt_resz_null true
+bytes 5 true false goose
+branch 10 33 20 44
+multi 100 10 80 true 10
+multi_opt 200 51 62

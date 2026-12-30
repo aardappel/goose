@@ -46,11 +46,11 @@ def _check_case(exe, compiler, base):
     tc.write_text(pkg / "shared.c", "/* What the controlled compiler compiles. */\n")
     tc.write_text(pkg / "shared.build", 'c_sources = ["shared.c"];\n')
 
-    def start(name):
+    def start(name, *flags):
         source = base / f"{name}.goose"
         tc.write_text(source, 'import std;\nimport shared from "./pkgs/shared";\n'
                               "fn main() { print(shared::one()); }\n")
-        argv = [str(a) for a in (exe, "build", "--cc", compiler, "-o",
+        argv = [str(a) for a in (exe, "build", *flags, "--cc", compiler, "-o",
                                  base / (name + tc.EXE_SUFFIX), source)]
         p = subprocess.Popen(argv, cwd=base, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT)
@@ -80,6 +80,12 @@ def _check_case(exe, compiler, base):
         while not predicate():
             require(time.monotonic() < deadline, message)
             time.sleep(0.01)
+
+    dry = start("dry", "--dry-run")
+    dry.wait(timeout=30)
+    dry.reader.join(timeout=30)
+    require(dry.returncode == 0 and "shared.c" in "".join(dry.text), "".join(dry.text))
+    require(not (home / "build").exists(), "dry run wrote native build files")
 
     workers = []
     try:
@@ -113,3 +119,19 @@ def _check_case(exe, compiler, base):
     warm.reader.join(timeout=60)
     require(warm.returncode == 0, "".join(warm.text))
     require(len(compiles()) == before, "a warm build compiled again")
+
+    # The stamp and response file can outlive an object. A failed attempt
+    # at replacing it leaves a partial object at the same path.
+    obj = Path(built[0])
+    obj.unlink()
+    (base / "fail").touch()
+    failed = start("failed")
+    failed.wait(timeout=60)
+    failed.reader.join(timeout=60)
+    require(failed.returncode != 0 and obj.is_file() and obj.read_text() == "partial",
+            f"missing object did not trigger a compile: {''.join(failed.text)}")
+    (base / "fail").unlink()
+    retry = start("retry")
+    retry.wait(timeout=60)
+    retry.reader.join(timeout=60)
+    require(retry.returncode == 0 and obj.read_text() == "complete", "".join(retry.text))

@@ -58,7 +58,7 @@ def main():
                     help="only typecheck the samples, do not build or run them")
     ap.add_argument("--profile", choices=("baseline", "sanitize"), default="baseline",
                     help="sanitize: require Linux Clang and instrument generated C with ASan/UBSan")
-    ap.add_argument("--cc", choices=("native", "clang", "gcc", "msvc"),
+    ap.add_argument("--cc", choices=("native", "clang", "gcc", "msvc", "ftlc"),
                     help="require this C toolchain instead of optional auto-discovery")
     ap.add_argument("--no-jit", action="store_true",
                     help="skip the in-process TinyCC runs even where they are available")

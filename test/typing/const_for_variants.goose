@@ -1,4 +1,4 @@
-// const for over an ADT's variants (const_for.md §10): variants<E>, fields<V>
+// const for over an ADT's variants (spec §6.5): variants<E>, fields<V>
 // over a variant's payload, and match arm lists.
 enum Kind { Town, Catacombs, Burrows }
 enum Shape { Circle { r: i64 }, Rect { w: i64, h: i64 }, Dot }

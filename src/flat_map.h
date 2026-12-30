@@ -7,6 +7,8 @@
 // value cell goes to a key added later.
 #pragma once
 
+#include <stdexcept>
+
 namespace goose {
 
 // Multiplicative hashing: the table takes the high bits, which every bit of
@@ -21,6 +23,9 @@ template<typename A, typename B> uint64_t FlatHash(const pair<A *, B *> &k) {
 // A null key (or pair of nulls) marks an empty slot, so it is never a key.
 template<typename K, typename V> class flat_map {
     static constexpr uint32_t CHUNK = 256;
+    // Cell counts fit in uint32_t and the next power of two at twice the
+    // requested key count must be representable as a table size.
+    static constexpr size_t MAX_KEYS = std::min<size_t>(UINT32_MAX, SIZE_MAX / 4 + 1);
     struct Slot {
         K key {};
         uint32_t index = 0;
@@ -60,6 +65,7 @@ template<typename K, typename V> class flat_map {
 
     // Room for n keys without growing.
     void reserve(size_t n) {
+        if (n > MAX_KEYS) throw length_error("flat_map too large");
         if (slots.size() < n * 2) GrowTo(std::bit_ceil(std::max<size_t>(16, n * 2)));
     }
     size_t size() const { return count; }
@@ -74,9 +80,10 @@ template<typename K, typename V> class flat_map {
 
     V &operator[](const K &k) {
         assert(k != K {});
-        if ((count + 1) * 2 > slots.size()) Grow();
+        if (count >= slots.size() / 2 && count < MAX_KEYS) Grow();
         auto &s = slots[Probe(k)];
         if (s.key == k) return Cell(s.index);
+        if (count == MAX_KEYS) throw length_error("flat_map too large");
         if (!freecells.empty()) {
             s.index = freecells.back();
             freecells.pop_back();

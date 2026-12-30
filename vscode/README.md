@@ -35,6 +35,7 @@ has the configuration for Neovim, Helix and Emacs.
 - Syntax highlighting for `.goose` files, including nested block comments,
   escaped strings and characters, raw `"""` strings across lines, decimal/hex
   floats, namespaces and builtins.
+- GLSL highlighting inside raw `"""` strings that look like shader source.
 - Highlighting for `goose` fenced code blocks in Markdown (``` or `~~~`), in the
   editor and in the Markdown preview.
 - Bracket matching, auto-closing, indentation, comment toggling, folding and
@@ -76,9 +77,9 @@ The language server also completes names in scope and members after a `.`,
 finds references and calls, renames, shows inlay hints, folds, and formats:
 **Format Document** (Shift+Alt+F) lays the file out as `goose format` does,
 and `"editor.formatOnSave": true` does it on every save. It does not provide
-debugging (`docs/design/language_server.md` has the plan). A
-function body that no instantiation reaches has no types: hover says so, and
-member completion there offers every field and function.
+debugging, which [debugger.md](../docs/debugger.md) covers. A function body
+that no instantiation reaches has no inferred types; hover indicates this, and
+member completion falls back to listing all fields and functions.
 
 ## Install the prebuilt extension
 
@@ -143,6 +144,10 @@ Paths are relative to the containing workspace folder, or the source directory
 when no folder is open. Settings can be configured per folder in a multi-root
 workspace. `goose.stdlibPath` supplies `--stdlib`; leave it empty to use Goose's
 usual lookup, including `GOOSE_STDLIB` and directories near the executable.
+The fallback import links also recognize the default CMake installation
+(`bin/goose` and `share/goose/stdlib` under the same prefix). They cannot read
+the compiler's build-time paths, so set `goose.stdlibPath` or `GOOSE_STDLIB`
+if the fallback cannot locate a custom installation.
 
 The language server is started once per window. It uses the compiler and
 standard library of the first workspace folder (or of the open file, if
@@ -158,9 +163,9 @@ unfetched package is an error at its import, which **Goose: Check Program**
 `goose fetch` resolves.
 
 Without the language server, checks use `goose check --diagnostics json` and never run the program or
-generate C. A compiler that rejects the flag is checked with plain `goose check`
-from then on, until it is rebuilt, and its text output is parsed instead; the
-Goose output channel shows the compiler's text either way. Checks run on
+generate C. A compiler that rejects the flag falls back to regular `goose check` until it
+is rebuilt, parsing text output instead; the Goose output channel shows the
+compiler's text either way. Checks run on
 saved files, wait while any open Goose file in the same folder has unsaved
 changes, and keep the last result, marked stale, until the next check completes.
 Changing Goose settings or workspace folders, or closing the files that use an

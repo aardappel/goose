@@ -1,5 +1,5 @@
 // A linear optional reference or slice known to hold nothing owes nothing
-// (docs/design/ownership.md 4.6): one written as null or [], one a take()
+// (§5.5): one written as null or [], one a take()
 // emptied, and one a condition found null. It reads as the empty value it
 // is, and may be given a value again.
 struct Node { v: i64, next: linear Node? }

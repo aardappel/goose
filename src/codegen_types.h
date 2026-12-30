@@ -258,6 +258,7 @@ inline CodeGen::Layout CodeGen::LayoutFields(const vector<Field> &fields,
         if (f.ispad) {
             lo.offs.push_back(off);
             if (f.padsize >= 0) {
+                if (f.padsize > MAX_VALUE_SIZE - off) LayoutTooLarge(f.line);
                 off += f.padsize;
             } else {
                 // Bare pad: align the next real field to its own size.
@@ -271,6 +272,7 @@ inline CodeGen::Layout CodeGen::LayoutFields(const vector<Field> &fields,
         }
         lo.offs.push_back(off);
         off += FixedSize(ftypes[i]);
+        if (off > MAX_VALUE_SIZE) LayoutTooLarge(f.line);
     }
     lo.size = off;
     return lo;
@@ -313,7 +315,9 @@ inline int64_t CodeGen::FixedSize(TypeExpr *t) {
             int64_t maxp = 0;
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++)
                 maxp = std::max(maxp, VariantLayout(ei, (int)vi).size);
-            return TagSize(ei->en) + maxp;
+            auto size = TagSize(ei->en) + maxp;
+            if (size > MAX_VALUE_SIZE) LayoutTooLarge(t->line);
+            return size;
         }
         case TY_VARIANT: {
             auto ei = EIVar(t);
@@ -321,12 +325,13 @@ inline int64_t CodeGen::FixedSize(TypeExpr *t) {
         }
         case TY_ARRAY: {
             auto &a = *t->arr;
-            switch (a.akind) {
-                case A_FIXED:   return ArrSize(t->arr) * FixedSize(a.sub);
-                case A_LIMITED: return IntSize(LenStore(t->arr)) +
-                                       ArrSize(t->arr) * FixedSize(a.sub);
-                default: assert(false); return 0;
-            }
+            assert(a.akind == A_FIXED || a.akind == A_LIMITED);
+            auto header = a.akind == A_LIMITED ? IntSize(LenStore(t->arr)) : 0;
+            auto count = ArrSize(t->arr), width = FixedSize(a.sub);
+            // Two valid extents can overflow even an i64 when arrays nest.
+            if (width && count > (MAX_VALUE_SIZE - header) / width)
+                LayoutTooLarge(t->line);
+            return header + count * width;
         }
         default: assert(false); return 0;
     }
@@ -356,21 +361,25 @@ inline string CodeGen::Sanitize(string_view name) {
     return s + "_g";
 }
 
-// A namespaced declaration (docs/design/namespaces.md): the namespace, the
+// A namespaced declaration (spec §7.10): the namespace, the
 // leaf, the suffix above, then the namespace's length. The digits are what
 // keep the mapping injective -- `a::b_c` and `a_b::c` differ in them, and no
 // global name's C form ends in a digit -- without a list of characters to
 // replace.
 inline string CodeGen::Sanitize(string_view ns, string_view name) {
     if (ns.empty()) return Sanitize(name);
-    return cat(ns, "_", name, "_g", ns.size());
+    return cat(ns, "_", Sanitize(name), ns.size());
 }
 
 inline string CodeGen::Unique(string base) {
-    if (!used.count(base)) { used.insert(base); return base; }
+    // A global name assigned while a function is being emitted must also avoid
+    // that function's locals, which were allocated before it and may shadow it
+    // in C (a local `d` and the typedef of `struct d` both spell `d_g`).
+    auto taken = [&](const string &s) { return used.count(s) || fnused.count(s); };
+    if (!taken(base)) { used.insert(base); return base; }
     for (auto n = 2;; n++) {
         auto s = cat(base, "_", n);
-        if (!used.count(s)) { used.insert(s); return s; }
+        if (!taken(s)) { used.insert(s); return s; }
     }
 }
 
@@ -413,8 +422,7 @@ inline bool CodeGen::SameMangle(TypeExpr *a, TypeExpr *b) {
     };
     switch (a->kind) {
         case TY_INT:
-            return a->intstorage == b->intstorage && !a->ix == !b->ix &&
-                   (!a->ix || (a->ix->arr == b->ix->arr && a->ix->upto == b->ix->upto));
+            return a->intstorage == b->intstorage && SameIndexT(a->ix, b->ix);
         case TY_STRUCT:
             return a->struc->st == b->struc->st && sameargs(a->struc->args, b->struc->args);
         case TY_ENUM:
@@ -450,7 +458,8 @@ inline string CodeGen::RawMangle(TypeExpr *t) {
             // identity, which per-type artifacts such as a verifier depend on.
             auto [it, fresh] = ixmangles.try_emplace(t->ix->arr, (int)ixmangles.size());
             (void)fresh;
-            return cat(IntSfx(t->intstorage), t->ix->upto ? "b" : "x", it->second);
+            return cat(IntSfx(t->intstorage), t->ix->upto ? "b" : t->ix->opt ? "o" : "x",
+                       it->second);
         }
         case TY_FLT: return t->fltstorage == FS_F32 ? "f32" : "f64";
         case TY_BOOL: return "b";
@@ -683,8 +692,7 @@ inline void CodeGen::EmitCFields(string &d, const vector<Field> &fields,
     for (size_t i = 0; i < n; i++) {
         auto &f = fields[i];
         if (f.ispad) {
-            auto next = i + 1 < n ? lo.offs[i + 1] : lo.size;
-            auto sz = next - lo.offs[i];
+            auto sz = lo.FieldSize(i);
             if (sz > 0) Append(d, "    uint8_t gs_pad", npad++, "[", sz, "];\n");
             continue;
         }
@@ -697,26 +705,23 @@ inline void CodeGen::EmitCFields(string &d, const vector<Field> &fields,
 }
 
 inline void CodeGen::EnsureTagEnum(EnumInst *ei) {
-    if (tagenums.count(ei)) return;
-    tagenums.insert(ei);
-    // Use the base (mode-less) mangle as the constant prefix, told apart
-    // from another instance's as a mangle is (Mangle).
-    string raw = Sanitize(ei->en->ns, ei->en->name);
-    for (auto a : ei->args) Append(raw, "_", Mangle(a));
-    auto base = raw;
-    for (auto n = 1; !tagbases.insert(base).second; n++) base = cat(raw, "_m", n);
-    tagprefix[ei] = base;
+    auto [it, fresh] = tagconstants.try_emplace(ei);
+    if (!fresh) return;
+    auto &names = it->second;
+    auto base = Sanitize(ei->en->ns, ei->en->name);
+    for (auto a : ei->args) Append(base, "_", Mangle(a));
     string d = "enum {\n";
-    for (size_t vi = 0; vi < ei->en->variants.size(); vi++)
-        Append(d, "    ", base, "_", Sanitize(ei->en->variants[vi].name), "_k = ", vi,
-               ",\n");
+    for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
+        names.push_back(Unique(cat(base, "_", Sanitize(ei->en->variants[vi].name), "_k")));
+        Append(d, "    ", names.back(), " = ", vi, ",\n");
+    }
     d += "};\n\n";
     tdecls += d;
 }
 
 inline string CodeGen::TagConst(EnumInst *ei, int vi) {
     EnsureTagEnum(ei);
-    return cat(tagprefix[ei], "_", Sanitize(ei->en->variants[vi].name), "_k");
+    return tagconstants.at(ei)[vi];
 }
 
 inline TypeExpr *CodeGen::VariantType(TypeExpr *enumtype, int vi) {
@@ -744,12 +749,12 @@ inline string CodeGen::SizeX(TypeExpr *t, const string &ptr) {
 
 inline string CodeGen::SizeFn(TypeExpr *t) {
     auto m = Mangle(t);
-    auto name = cat("gs_size_", m);
-    if (sizefns.count(m)) return name;
-    sizefns.insert(m);
-    Append(protos, "static int64_t ", name, "(const uint8_t *p);\n");
+    if (auto it = sizefns.find(m); it != sizefns.end()) return it->second;
+    auto name = Unique(cat("gs_size_", m));
+    sizefns[m] = name;
+    Append(protos, FnLinkage(), "int64_t ", name, "(const uint8_t *p);\n");
     string b;
-    Append(b, "static int64_t ", name, "(const uint8_t *p) {\n");
+    Append(b, FnLinkage(), "int64_t ", name, "(const uint8_t *p) {\n");
     Append(b, "    const uint8_t *q = p;\n");
     EmitSizeWalk(b, t, "q");
     Append(b, "    return q - p;\n}\n\n");
@@ -876,7 +881,7 @@ inline int64_t CodeGen::MinBytes(TypeExpr *t, bool zero) {
 
 // ------------------------------------------------------------------
 // The verifier from_bytes runs over an untrusted image
-// (docs/design/serialization.md §5).
+// (docs/implementation.md §6.9).
 
 // Does a value of this type hold a relative reference at any depth? Unlike
 // HasRelRef this looks through variable-size types too, since an image's
@@ -909,19 +914,19 @@ inline void CodeGen::VNeed(string &b, const string &q, const string &bytes) {
 }
 
 // gs_verify_<T>(p, n, bm): the element count of the image at p, or -1 if
-// those bytes are not one (serialization.md §3). Fixed elements start at
+// those bytes are not one (docs/implementation.md §6.9). Fixed elements start at
 // multiples of their size, so their links are checked in the same pass that
 // frames them; variable ones need the framing pass to record the starts in
 // `bm` before a second pass can check a link against them.
 inline string CodeGen::VerifyFn(TypeExpr *elem) {
     auto m = Mangle(elem);
-    auto name = cat("gs_verify_", m);
-    if (verifyfns.count(m)) return name;
-    verifyfns.insert(m);
-    Append(protos, "static int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm);\n");
+    if (auto it = verifyfns.find(m); it != verifyfns.end()) return it->second;
+    auto name = Unique(cat("gs_verify_", m));
+    verifyfns[m] = name;
+    Append(protos, FnLinkage(), "int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm);\n");
     vtmpn = 0;
     string b;
-    Append(b, "static int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm) {\n");
+    Append(b, FnLinkage(), "int64_t ", name, "(const uint8_t *p, int64_t n, uint8_t *bm) {\n");
     // A type whose values can occupy no bytes has no recoverable element
     // count: only the empty image is one of its arrays.
     if (MinBytes(elem) <= 0) {
@@ -953,8 +958,8 @@ inline string CodeGen::VerifyFn(TypeExpr *elem) {
 
 // One self-relative reference at field offset `q` holding `off`: the target
 // must be the start of an element of the image, and, where the reference is
-// typed at a variant of the element ADT, an element carrying that tag (§3
-// step 3). Offset 0 is null, and only an optional reference may hold it.
+// typed at a variant of the element ADT, an element carrying that tag.
+// Offset 0 is null, and only an optional reference may hold it.
 inline void CodeGen::EmitVerifyLink(string &b, TypeExpr *rt, TypeExpr *elem, const string &q,
                                     const string &off) {
     auto v = VTmp();
@@ -1043,10 +1048,12 @@ inline void CodeGen::EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, cons
                 auto sz = IntSize(t->intstorage);
                 auto v = VTmp();
                 VNeed(b, q, cat(sz));
+                auto notnull = t->ix->opt ? cat("(uint64_t)", v, " != ", IndexNull(t->intstorage),
+                                                "ull && ") : string();
                 Append(b, "    { ", IntCT(t->intstorage), " ", v, "; GS_MEMCPY(&", v, ", p + ", q,
-                       ", ", sz, "); if ((uint64_t)", v, t->ix->upto ? " > " : " >= ",
-                       "(uint64_t)", GlobalLenLv(t->ix->arr), ") return -1; ", q, " += ", sz,
-                       "; }\n");
+                       ", ", sz, "); if (", notnull, "(uint64_t)", v,
+                       t->ix->upto ? " > " : " >= ", "(uint64_t)", GlobalLenLv(t->ix->arr),
+                       ") return -1; ", q, " += ", sz, "; }\n");
                 return;
             }
             // A varint field: only its length matters to the walk.
@@ -1249,6 +1256,7 @@ inline bool CodeGen::HasFieldDefaults(TypeExpr *t) {
         case TY_ARRAY:
             return t->arr->akind == A_FIXED && ArrSize(t->arr) > 0 &&
                    HasFieldDefaults(t->arr->sub);
+        case TY_INT: return IsIndexOpt(t);   // Its null is not zero (§3.11).
         default: return false;
     }
 }
@@ -1364,12 +1372,12 @@ inline string CodeGen::EqX(TypeExpr *t, const string &a, const string &b) {
 
 inline string CodeGen::EqFn(TypeExpr *t) {
     auto m = Mangle(t);
-    auto name = cat("gs_eq_", m);
-    if (eqfns.count(m)) return name;
-    eqfns.insert(m);
+    if (auto it = eqfns.find(m); it != eqfns.end()) return it->second;
+    auto name = Unique(cat("gs_eq_", m));
+    eqfns[m] = name;
     auto bytes = IsBytesT(t);
-    auto sig = bytes ? cat("static uint8_t ", name, "(const uint8_t *a, const uint8_t *b)")
-                     : cat("static uint8_t ", name, "(const ", CT(t), " *a, const ", CT(t),
+    auto sig = bytes ? cat(FnLinkage(), "uint8_t ", name, "(const uint8_t *a, const uint8_t *b)")
+                     : cat(FnLinkage(), "uint8_t ", name, "(const ", CT(t), " *a, const ", CT(t),
                            " *b)");
     Append(protos, sig, ";\n");
     string bo;
@@ -1403,27 +1411,14 @@ inline string CodeGen::EqFn(TypeExpr *t) {
 
 inline void CodeGen::EmitEqFixed(string &bo, TypeExpr *t) {
     switch (t->kind) {
-        case TY_STRUCT: {
-            auto si = SI(t);
-            for (size_t i = 0; i < si->st->fields.size(); i++) {
-                auto &f = si->st->fields[i];
+        case TY_STRUCT: case TY_VARIANT: {
+            auto &run = FieldRuns(t).front();
+            for (size_t i = 0; i < run.fields->size(); i++) {
+                auto &f = (*run.fields)[i];
                 if (f.ispad) continue;
                 auto fn = Sanitize(f.name);
-                Append(bo, "    if (!", EqX(si->ftypes[i], cat("a->", fn), cat("b->", fn)),
-                       ") return 0;\n");
-            }
-            Append(bo, "    return 1;\n");
-            return;
-        }
-        case TY_VARIANT: {
-            auto ei = EIVar(t);
-            auto vi = ei->en->VariantIndex(t->var->variant);
-            auto &v = ei->en->variants[vi];
-            for (size_t i = 0; i < v.fields.size(); i++) {
-                if (v.fields[i].ispad) continue;
-                auto fn = Sanitize(v.fields[i].name);
-                Append(bo, "    if (!", EqX(ei->vftypes[vi][i], cat("a->", fn),
-                                            cat("b->", fn)), ") return 0;\n");
+                auto eq = EqX((*run.ftypes)[i], cat("a->", fn), cat("b->", fn));
+                Append(bo, "    if (!", eq, ") return 0;\n");
             }
             Append(bo, "    return 1;\n");
             return;

@@ -1,0 +1,19 @@
+tick 0: client 0 connects, task 0
+tick 1: client 1 connects, task 1
+tick 3: client 2 connects, task 2
+tick 3: client 0 done, 3 served
+tick 4: client 3 connects, task 0
+tick 6: client 2 done, 2 served, hung up
+tick 13: client 3 done, 1 served, timed out
+tick 15: client 1 done, 4 served
+client 0 got: = 5
+client 0 got: = 12
+client 0 got: bye, 12 of 112
+client 1 got: = 100
+client 1 got: ? not a number
+client 1 got: = 101
+client 1 got: bye, 101 of 121
+client 2 got: = 3
+client 2 got: = 7
+client 3 got: = 1
+10 requests on 4 connections in 16 ticks and 28 resumes, at most 3 at once in 3 frames

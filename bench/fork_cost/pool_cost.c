@@ -1,11 +1,11 @@
 /* The per-fork cost of three fork-join shapes on Windows, with empty bodies,
-   for docs/design/child_threads.md §1.1 and §4.9:
+   behind the choice of a pool for `par for` (docs/implementation.md §6.16):
    1. create P OS threads and join them (what a per-pass spawn pays)
    2. a persistent pool of P-1 threads parked on WaitOnAddress, woken per
       fork with WakeByAddressAll; the forking thread runs chunk 0 and then
       waits on a done counter
    3. the same pool, but a worker spins for a bounded time before parking
-   Mode 2 is the protocol the note proposes for the runtime's pool.
+   The runtime's pool is mode 3, parked on a condition variable.
    Build: clang -O2 pool_cost.c -o pool_cost.exe -lsynchronization
    Run:   pool_cost.exe [reps] */
 #include <windows.h>

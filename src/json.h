@@ -96,15 +96,16 @@ inline const vector<Json> &Json::Arr(const string &key) const {
 struct JsonReader {
     const char *p;
     const char *start;
+    const char *end;
     int depth = 0;
 
     [[noreturn]] void Fail(const char *what) {
-        throw CompileError { cat("malformed JSON at byte ", (int)(p - start), ": ", what) };
+        throw CompileError { cat("malformed JSON at byte ", (size_t)(p - start), ": ", what) };
     }
-    void Space() { while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++; }
+    void Space() { while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++; }
     void Expect(char c) {
         Space();
-        if (*p != c) Fail(cat("expected ", string(1, c)).c_str());
+        if (p >= end || *p != c) Fail(cat("expected ", string(1, c)).c_str());
         p++;
     }
     static void Utf8(string &s, unsigned cp) {
@@ -120,6 +121,7 @@ struct JsonReader {
     unsigned Hex4() {
         unsigned v = 0;
         for (int i = 0; i < 4; i++, p++) {
+            if (p >= end) Fail("unterminated string");
             auto c = *p;
             auto d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
                    : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
@@ -132,10 +134,12 @@ struct JsonReader {
         Expect('"');
         string s;
         for (;;) {
+            if (p >= end) Fail("unterminated string");
             auto c = *p++;
-            if (!c) Fail("unterminated string");
             if (c == '"') return s;
+            if ((uint8_t)c < 0x20) { p--; Fail("control character in string"); }
             if (c != '\\') { s += c; continue; }
+            if (p >= end) Fail("unterminated string");
             c = *p++;
             switch (c) {
                 case '"': case '\\': case '/': s += c; break;
@@ -149,7 +153,7 @@ struct JsonReader {
                     // A high surrogate pairs only with a low one; unpaired,
                     // either is kept as its own code point, one UTF-16 unit
                     // as the client counts it.
-                    if (cp >= 0xD800 && cp < 0xDC00 && p[0] == '\\' && p[1] == 'u') {
+                    if (cp >= 0xD800 && cp < 0xDC00 && end - p >= 2 && p[0] == '\\' && p[1] == 'u') {
                         auto next = p;
                         p += 2;
                         auto lo = Hex4();
@@ -161,7 +165,7 @@ struct JsonReader {
                     Utf8(s, cp);
                     break;
                 }
-                default: Fail("bad escape");
+                default: p--; Fail("bad escape");
             }
         }
     }
@@ -176,6 +180,7 @@ struct JsonReader {
 
     Json Value() {
         Space();
+        if (p >= end) Fail("unexpected end of JSON");
         Json v;
         switch (*p) {
             case '{': {
@@ -185,13 +190,13 @@ struct JsonReader {
                 v.kind = Json::OBJECT;
                 p++;
                 Space();
-                if (*p == '}') { p++; return v; }
+                if (p < end && *p == '}') { p++; return v; }
                 for (;;) {
                     auto key = String();
                     Expect(':');
                     v.obj.emplace_back(key, Value());
                     Space();
-                    if (*p == ',') { p++; continue; }
+                    if (p < end && *p == ',') { p++; continue; }
                     Expect('}');
                     return v;
                 }
@@ -203,11 +208,11 @@ struct JsonReader {
                 v.kind = Json::ARRAY;
                 p++;
                 Space();
-                if (*p == ']') { p++; return v; }
+                if (p < end && *p == ']') { p++; return v; }
                 for (;;) {
                     v.arr.push_back(Value());
                     Space();
-                    if (*p == ',') { p++; continue; }
+                    if (p < end && *p == ',') { p++; continue; }
                     Expect(']');
                     return v;
                 }
@@ -219,29 +224,43 @@ struct JsonReader {
             case 't': case 'f': case 'n': {
                 const char *word = *p == 't' ? "true" : *p == 'f' ? "false" : "null";
                 auto n = strlen(word);
-                if (strncmp(p, word, n)) Fail("bad literal");
+                if ((size_t)(end - p) < n || memcmp(p, word, n) != 0) Fail("bad literal");
                 p += n;
                 v.kind = *word == 'n' ? Json::NUL : Json::BOOL;
                 v.b = *word == 't';
                 return v;
             }
             default: {
-                char *end;
-                v.num = strtod(p, &end);
-                if (end == p) Fail("unexpected character");
+                auto numstart = p;
+                if (*p == '-') p++;
+                if (p >= end || *p < '0' || *p > '9')
+                    Fail(p == numstart ? "unexpected character" : "bad number");
+                if (*p == '0') p++;
+                else while (p < end && *p >= '0' && *p <= '9') p++;
+                if (p < end && *p == '.') {
+                    p++;
+                    if (p >= end || *p < '0' || *p > '9') Fail("bad number");
+                    while (p < end && *p >= '0' && *p <= '9') p++;
+                }
+                if (p < end && (*p == 'e' || *p == 'E')) {
+                    p++;
+                    if (p < end && (*p == '+' || *p == '-')) p++;
+                    if (p >= end || *p < '0' || *p > '9') Fail("bad number");
+                    while (p < end && *p >= '0' && *p <= '9') p++;
+                }
                 v.kind = Json::NUMBER;
-                p = end;
+                v.num = strtod(string(numstart, p).c_str(), nullptr);
                 return v;
             }
         }
     }
 };
 
-inline Json ParseJson(const string &text) {
-    JsonReader r { text.c_str(), text.c_str() };
+inline Json ParseJson(string_view text) {
+    JsonReader r { text.data(), text.data(), text.data() + text.size() };
     auto v = r.Value();
     r.Space();
-    if (*r.p) r.Fail("text after the value");
+    if (r.p != r.end) r.Fail("text after the value");
     return v;
 }
 

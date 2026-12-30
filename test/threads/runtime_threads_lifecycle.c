@@ -17,6 +17,7 @@
 #endif
 
 static volatile long live_allocations, live_regions;
+static int refuse_reservation(size_t size);
 
 static long counter_add(volatile long *p, long n) {
 #ifdef _WIN32
@@ -80,6 +81,7 @@ static void *counted_aligned_alloc(size_t align, size_t size) {
 
 #ifdef _WIN32
 static void *counted_virtual_alloc(void *base, SIZE_T size, DWORD kind, DWORD prot) {
+    if ((kind & MEM_RESERVE) && refuse_reservation(size)) return NULL;
     void *p = VirtualAlloc(base, size, kind, prot);
     if (p && (kind & MEM_RESERVE)) counter_add(&live_regions, 1);
     return p;
@@ -94,6 +96,7 @@ static BOOL counted_virtual_free(void *base, SIZE_T size, DWORD kind) {
 #define VirtualFree counted_virtual_free
 #else
 static void *counted_mmap(void *base, size_t size, int prot, int flags, int fd, off_t off) {
+    if (refuse_reservation(size)) return MAP_FAILED;
     void *p = mmap(base, size, prot, flags, fd, off);
     if (p != MAP_FAILED) counter_add(&live_regions, 1);
     return p;
@@ -130,6 +133,44 @@ static gs_mutex test_mutex = GS_MUTEX_INIT;
 static gs_cond test_cond = GS_COND_INIT;
 static int gate_open, waiters_ready;
 static int64_t descendant_id;
+
+/* One reservation stalls while a second worker finds out that only 1 MB
+   fits. A late refusal of the original 4 MB must respect that limit. */
+static int waiting, reduced;
+static int refuse_reservation(size_t size) {
+    if (size <= GS_REGION_MIN + GS_STACK_GAP) return 0;
+    gs_mutex_lock(&test_mutex);
+    int refuse = !reduced;
+    if (!waiting) {
+        waiting = 1;
+        gs_cond_broadcast(&test_cond);
+        while (!reduced) gs_cond_wait(&test_cond, &test_mutex);
+    }
+    gs_mutex_unlock(&test_mutex);
+    return refuse;
+}
+
+static void reserve_one(uint8_t *args) {
+    (void)args;
+    gs_stack_block(1);
+    check(gs_regions[0].usable == GS_REGION_MIN, "workers share the reduced reservation");
+}
+
+static void check_reservation_limit(void) {
+    gs_rt_start(0, NULL, 4 * GS_REGION_MIN, GS_STACK_GAP, GS_STACK_BUDGET, 0, 1, 0);
+    int64_t first = gs_thread_spawn(reserve_one, NULL, 0, 0);
+    gs_mutex_lock(&test_mutex);
+    while (!waiting) gs_cond_wait(&test_cond, &test_mutex);
+    gs_mutex_unlock(&test_mutex);
+    int64_t second = gs_thread_spawn(reserve_one, NULL, 0, 0);
+    gs_thread_wait(second, NULL, NULL, __FILE__, __LINE__);
+    gs_mutex_lock(&test_mutex);
+    reduced = 1;
+    gs_cond_broadcast(&test_cond);
+    gs_mutex_unlock(&test_mutex);
+    gs_thread_wait(first, NULL, NULL, __FILE__, __LINE__);
+    gs_rt_stop();
+}
 
 /* A stack's region: the one its init reserved, whose page-aligned base the
    stack's top starts colored from. */
@@ -219,11 +260,27 @@ static void check_baseline(long allocations, long regions) {
     check(gs_nregions == 1 && GS(0)->top[0] == 99, "main storage survives worker exit");
 }
 
+static void mark_chunk(int64_t lo, int64_t hi, int64_t chunk, void *env) {
+    int *visits = (int *)env;
+    check(gs_par_chunks(0, 8) == 1, "a nested fork runs in place");
+    check(chunk >= 0 && chunk < 8, "valid pool chunk");
+    for (int64_t i = lo; i < hi; i++) visits[i]++;
+}
+
+static void exercise_pool(void) {
+    int visits[8] = {0};
+    gs_par_for(mark_chunk, visits, 0, 1);
+    gs_par_for(mark_chunk, visits, 0, 8);
+    for (int i = 0; i < 8; i++)
+        check(visits[i] == 1 + (i == 0), "each iteration runs once");
+}
+
 int main(void) {
 #ifndef _WIN32
     struct sigaction before;
     check(!sigaction(SIGSEGV, NULL, &before), "read the fault handling the runtime will find");
 #endif
+    check_reservation_limit();
     /* Main's one stack, in its one region; a worker's GS_MAX_STACKS. */
     gs_rt_init(0, NULL, 1, 1, GS_MAX_STACKS);
     check(gs_hardware_threads() >= 1, "hardware_threads() reports at least one worker");
@@ -320,8 +377,10 @@ int main(void) {
        gs_rt_stop, which takes the aborted workers' records (the message
        above among them), main's regions and the fault handling, so that a
        program can start again in the process and end as cleanly. */
+    exercise_pool();
     gs_thread_release();
     gs_rt_stop();
+    check(gs_pool.threads == -1, "stopping joins the pool");
     check(counter_add(&live_allocations, 0) == 0,
           "stopping releases main's stack block and the abort records");
     check(counter_add(&live_regions, 0) == 0, "stopping releases main's reservation");
@@ -339,10 +398,19 @@ int main(void) {
     check(!gs_thread_wait(again, NULL, NULL, __FILE__, __LINE__),
           "a worker of the program started again runs, and its abort is recorded");
     check_baseline(allocations + 3, regions);
+    exercise_pool();
     gs_thread_release();
     gs_rt_stop();
     check(counter_add(&live_allocations, 0) == 0 && counter_add(&live_regions, 0) == 0,
           "the program started again ends as cleanly");
+    /* A shared runtime may next serve a program without worker regions. */
+    gs_rt_start(0, NULL, GS_STACK_RESERVE, GS_STACK_GAP, 1, 0, 1, 0);
+    check(gs_hardware_threads() == 1, "a small stack budget caps the worker count");
+    gs_rt_stop();
+    gs_rt_start(0, NULL, GS_STACK_RESERVE, GS_STACK_GAP, 1, 0, 0, 0);
+    check(gs_thread_cap == INT64_MAX && gs_hardware_threads() == gs_os_threads(),
+          "a program without worker regions has no worker cap");
+    gs_rt_stop();
     puts("runtime thread cleanup ok");
     return 0;
 }

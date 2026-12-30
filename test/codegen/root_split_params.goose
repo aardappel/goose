@@ -1,8 +1,13 @@
 // runtime-debug all-levels
 // Root references a callee only projects or forwards travel as the
 // descriptor's members; one that is returned, stored or captured keeps the
-// descriptor's address. Multiple results keep the helpers out of line.
+// descriptor's address, as does one to a root of more than 8 members (a
+// growable array is two). Multiple results keep the helpers out of line.
 root struct S { first: i64[>..] = [], second: i64[>..] = [], count: i64 = 0 }
+root struct Eight { a: i64[>..] = [], b: i64[>..] = [], c: i64[>..] = [], d: i64[>..] = [] }
+root struct Nine {
+    a: i64[>..] = [], b: i64[>..] = [], c: i64[>..] = [], d: i64[>..] = [], count: i64 = 0,
+}
 struct H { s: S& }
 var global = S { .. };
 
@@ -45,6 +50,15 @@ fn captured(s: S&) -> i64, i64 {
     bump();
     return s.first.len, s.count;
 }
+fn eight(w: Eight&, n: i64) -> i64, i64 {
+    w.a.push(n); w.d.push(w.a.len);
+    return w.a.len, w.d.len;
+}
+fn nine(w: Nine&, n: i64) -> i64, i64 {
+    w.a.push(n); w.d.push(w.a.len); w.count += n;
+    return w.d.len, w.count;
+}
+fn nine_forward(w: Nine&, n: i64) -> i64, i64 { let a, b = nine(w, n); return a + 1, b; }
 fn holder_arg(h: H&, n: i64) -> i64, i64 { return fill(h.s, n); }
 
 fn main() {
@@ -62,6 +76,11 @@ fn main() {
     var h = H { global };
     let t, u = holder_arg(h, 2); print(t, " ", u);
     let v, w = fill(global, 1); print(v, " ", w);
+    var w8 = Eight { .. };
+    let x, y = eight(w8, 5); print(x, " ", y);
+    var w9 = Nine { .. };
+    let z, aa = nine(w9, 5); print(z, " ", aa);
+    let bb, cc = nine_forward(w9, 6); print(bb, " ", cc, " ", w9.a, " ", w9.d);
     print(s.first, " ", s.second, " ", s.count);
     print(global.first, " ", global.second, " ", global.count);
 }

@@ -74,4 +74,12 @@ fn main() {
     let xs: i32[6] = [4, -9, 12, 1, -30, 7];
     print(running(xs));
     print(ordered(5), " ", trail);
+
+    // The chain computes at u8, the addition at i64.
+    var a: u8 = 120;
+    let n: i64 = 200;
+    for i in 2 {
+        print(min(min(a, 130), 140) + n);
+        a++;
+    }
 }

@@ -46,7 +46,16 @@ struct ExpansionBinder {
                 for (auto a : t->named->args) Type(a);
                 break;
             }
-            case TY_ARRAY: Type(t->arr->sub); Walk(t->arr->sizeexpr); break;
+            case TY_ARRAY:
+                Type(t->arr->sub);
+                Walk(t->arr->sizeexpr);
+                // A nearer const-for binding owns this extent, not an
+                // enclosing integer generic parameter with the same name.
+                if (auto id = Is<Ident>(t->arr->sizeexpr); id && id->expansionbinding) {
+                    id->generic_extent = false;
+                    t->arr->sizeparam = {};
+                }
+                break;
             case TY_SLICE: Type(t->sub); break;
             case TY_REF: Type(t->ref->sub); break;
             case TY_VARIANT: Type(t->var->adt); break;
@@ -85,6 +94,8 @@ struct ExpansionBinder {
         for (auto &p : sf->params) { Type(p.type); Walk(p.defaultval); }
         for (auto t : sf->rets) Type(t);
         Walk(sf->body);
+        for (auto &r : sf->retnames) Hide(r.name);
+        Walk(sf->promise);
         fndepth--;
     }
     void Walk(Node *n) {

@@ -1,0 +1,63 @@
+fn total  claims_after.goose:3
+  now stays index
+    3: xs[i + 1]
+        nothing shows (i + 1) < xs.len
+  may abort index, and could not before
+
+fn scale  claims_after.goose:4
+  loop      6: no longer independent: its store into to[i] may reach what another iteration reads at to[0]
+  claims    no longer distinct to
+
+fn at  claims_after.goose:9
+  now stays index
+    9: xs[2]  (was proven)
+        nothing shows 2 < xs.len
+  may abort index, and could not before
+
+fn entry  claims_after.goose:11
+  may abort in what it calls: index, and could not before
+
+fn raw  claims_after.goose:12  new
+  now stays index
+    12: log[n]
+        nothing shows n >= 0
+        hint: an index of type `u32 in log` needs no check
+
+fn grow  claims_after.goose:13
+  arrays    now may resize xs
+
+fn count  claims_after.goose:14
+  effects   now prints
+
+fn odd  claims_after.goose:17
+  effects   now prints
+
+fn third  claims_after.goose:18
+  now stays division by zero
+    18: 30 / n
+  may abort division by zero, and could not before
+
+fn two  claims_after.goose:20
+  now stays index
+    22: xs[i + 1]
+        nothing shows (i + 1) < xs.len
+
+fn again  claims_after.goose:24
+  now stays index
+    26: xs[i]  (was proven)
+        nothing shows i < xs.len
+
+fn main  claims_after.goose:32
+  arrays    now may resize log
+
+global initializers
+  now stays index
+    claims_after.goose:31: log[start]  (was proven)
+        nothing shows start < log.len
+        hint: an index of type `u32 in log` needs no check
+
+by what they call or the blocks they run, now
+  may abort: thirds
+  prints: all, even
+
+checks that stay: +7 -1; functions that may abort: +6 -0; loops no longer independent: 1

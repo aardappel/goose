@@ -66,6 +66,8 @@ template<typename Inst> Inst *Reused(Inst *inst) {
 
 inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
     auto st = t->struc->st;
+    // What a coroutine's state holds is asked for: its frame is laid out.
+    if (st->stateof) SettleFrame(st->stateof, t->line);
     if (t->struc->inst) return Reused(t->struc->inst);
     for (auto inst : st->insts)
         if (TypeArgsEq(inst->args, t->struc->args)) return Reused(t->struc->inst = inst);
@@ -87,6 +89,7 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         for (auto &f : st->fields)
             inst->ftypes.push_back(f.ispad ? nullptr : Subst(f.type));
     });
+    if (st->coro) BeginFrameInst(inst, t->line, bindings);
     // Ordinary structs have one packed region and at most one resizable
     // tail. Root fields have independent storage, so neither their order
     // nor their size classes change the owner's SC_ROOT classification.
@@ -97,11 +100,26 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         if (st->isroot && st->fields[i].ispad)
             Error(st->line, "root structs have no packed byte layout; padding belongs inside a component");
         if (st->fields[i].ispad) continue;
+        // A frame's state is fixed-size, and laid out by its body's check.
+        if (st->fields[i].hidden) continue;
         auto ft = inst->ftypes[i];
         ValidateType(ft, st->line, VT_FIELD);
         if (auto zs = ZeroSizeKind(ft))
             Error(st->line, cat("field ", st->fields[i].name, " of struct ", st->name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
+        if (st->coro) {
+            // A frame is a fixed-size value that may be dropped or copied.
+            if (ClassOf(ft) != SC_FIXED)
+                Error(st->line, cat("parameter ", st->fields[i].name, " of coro fn ", st->name,
+                                    " is a ", TypeStr(ft), ", which is not fixed-size: a "
+                                    "coroutine's frame holds its parameters, so take it by "
+                                    "reference (§7.16)"));
+            if (HoldsLinear(ft))
+                Error(st->line, cat("parameter ", st->fields[i].name, " of coro fn ", st->name,
+                                    " holds a linear value (", TypeStr(ft), "): a frame may be "
+                                    "dropped or copied, so a coroutine borrows what it works on "
+                                    "(§7.16)"));
+        }
         if (HoldsLinear(ft)) {
             ValidateLinearField(ft, st->fields[i], cat("struct ", st->name), st->line, st->isroot);
             inst->holdslinear = true;
@@ -119,7 +137,9 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         } else if (c == SC_VARIABLE && inst->sclass == SC_FIXED) {
             inst->sclass = SC_VARIABLE;
         }
-        inst->flat = inst->flat && IsFlat(ft);
+        // Whether a frame is flat its layout says, later (IsFlat).
+        if (HoldsFrame(ft)) inst->hasframe = true;
+        else inst->flat = inst->flat && IsFlat(ft);
     }
     if (inst->sclass == SC_RESIZABLE) {
         auto fo = true;
@@ -233,7 +253,8 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
         }
         if (c != SC_FIXED) inst->allfixed = false;
         if (HasRelRefT(ft)) inst->selfrel = true;
-        inst->flat = inst->flat && IsFlat(ft);
+        if (HoldsFrame(ft)) inst->hasframe = true;
+        else inst->flat = inst->flat && IsFlat(ft);
     }
     inst->vbuilt[vi] = 2;
 }
@@ -308,7 +329,7 @@ inline Call *TypeCheck::DefaultCall(TypeExpr *t, Line line) {
 // fixed-size type; otherwise `[]`, 0 for a varint, or a literal of the
 // struct, variant or first variant that fills in its own fields the same way.
 inline Node *TypeCheck::DefaultValue(TypeExpr *t, Line line) {
-    if (t->kind == TY_REF) return ast.New<NullLit>(line);
+    if (t->kind == TY_REF || IsIndexOpt(t)) return ast.New<NullLit>(line);
     if (ClassOf(t) == SC_FIXED) return DefaultCall(t, line);
     switch (t->kind) {
         case TY_ARRAY: return ast.New<ArrayLit>(line);
@@ -347,8 +368,10 @@ inline SizeClass TypeCheck::ClassOf(TypeExpr *t) {
         case TY_STRUCT: {
             auto inst = GetStructInst(t);
             // Still being validated = the struct (transitively) contains
-            // itself by value; references to self are fine (fixed class).
-            if (!inst->validated)
+            // itself by value; references to self are fine (fixed class). A
+            // coroutine's state is fixed-size whatever its layout check
+            // finds, and unvalidated until that is done.
+            if (!inst->validated && !inst->st->stateof)
                 Error(t->line, cat("struct ", inst->st->name, " contains itself by value"));
             return inst->sclass;
         }
@@ -381,8 +404,17 @@ inline bool TypeCheck::IsFlat(TypeExpr *t) {
     if (t->lq) return false;
     switch (t->kind) {
         case TY_REF: case TY_SLICE: return false;
-        case TY_STRUCT: return GetStructInst(t)->flat;
-        case TY_ENUM:   return GetEnumInst(t)->flat;
+        case TY_STRUCT: {
+            auto si = GetStructInst(t);
+            return si->hasframe ? FlatWithFrames(si) : si->flat;
+        }
+        case TY_ENUM: {
+            auto ei = GetEnumInst(t);
+            if (!ei->flat || !ei->hasframe) return ei->flat;
+            return !AnyFieldOf(RunsOf(ei), [&](TypeExpr *ft) {
+                return HoldsFrame(ft) && !IsFlat(ft);
+            });
+        }
         case TY_ARRAY:  return IsFlat(t->arr->sub);
         case TY_VARIANT: return !AnyField(t, [&](TypeExpr *ft) { return !IsFlat(ft); });
         default: return true;
@@ -417,8 +449,13 @@ inline bool TypeCheck::Reaches(TypeExpr *t, const function<bool(TypeExpr *)> &pr
 // Whether a value of type t holds an index or bound type at any depth,
 // through references and slices too: what may not reach code that neither
 // keeps the array's length nor is checked against it (§3.11).
-inline bool TypeCheck::HoldsIndexT(TypeExpr *t) {
-    return Reaches(t, [](TypeExpr *t) { return t->kind == TY_INT && t->ix; });
+inline bool TypeCheck::HoldsIndexT(TypeExpr *t, bool growonly) {
+    return Reaches(t, [&](TypeExpr *x) {
+        if (x->kind != TY_INT || !x->ix) return false;
+        if (!growonly) return true;
+        auto at = x->ix->arr ? x->ix->arr->type : nullptr;
+        return !at || !IsArrayKind(at, A_FIXED);
+    });
 }
 
 // Whether a value of type t can hold a plain reference or a slice at any
@@ -427,16 +464,32 @@ inline bool TypeCheck::HoldsIndexT(TypeExpr *t) {
 // `in pool` one into its named global pool, so a structure linked only by
 // those (a node pool) can never hold a reference into some other local.
 inline bool TypeCheck::HoldsPlainRef(TypeExpr *t) {
+    if (!t) return false;
     switch (t->kind) {
         case TY_REF: return t->ref->lenstorage < 0;
         case TY_SLICE: return true;
-        case TY_ARRAY: return HoldsPlainRef(t->arr->sub);
-        default: return AnyField(t, [&](TypeExpr *ft) { return HoldsPlainRef(ft); });
+        case TY_STRUCT: case TY_ENUM: case TY_VARIANT: case TY_ARRAY:
+            if (auto known = holdsplainref.find(t)) {
+                assert(*known == HoldsPlainRefWalk(t));
+                return *known;
+            }
+            if (typesbuilding || !stabletypes.Ready(t)) return HoldsPlainRefWalk(t);
+            {
+                auto r = HoldsPlainRefWalk(t);
+                holdsplainref[t] = r;
+                return r;
+            }
+        default: return false;
     }
 }
 
+inline bool TypeCheck::HoldsPlainRefWalk(TypeExpr *t) {
+    if (t->kind == TY_ARRAY) return HoldsPlainRef(t->arr->sub);
+    return AnyField(t, [&](TypeExpr *ft) { return HoldsPlainRef(ft); });
+}
+
 // Whether a value of type t is meaningful as bytes on their own
-// (docs/design/serialization.md §4): plain references and slices are
+// (docs/implementation.md §6.9): plain references and slices are
 // addresses, and an `in pool` offset is measured from a named global's base,
 // so none of the three survives leaving the program. Self-relative
 // references do, which is the whole point.
@@ -472,12 +525,16 @@ inline bool TypeCheck::ImageSafe(TypeExpr *t, string &why) {
     }
 }
 
-// The extra thing a *verifier* needs on top of ImageSafe (§3 step 3): every
+// The extra thing a *verifier* needs on top of ImageSafe: every
 // self-relative reference in the image must point at an element start, so
 // its pointee has to be the element type itself, or one variant of it. A
 // reference into a field of an element would need every valid address of
 // that type enumerated, which v1 does not do.
 inline bool TypeCheck::VerifiableElem(TypeExpr *t, TypeExpr *elem, string &why) {
+    if (t->lq) {
+        why = cat(TypeStr(t), " is a linear value, which an image cannot create");
+        return false;
+    }
     switch (t->kind) {
         case TY_REF: {
             if (!ImageSafe(t, why)) return false;
@@ -490,6 +547,13 @@ inline bool TypeCheck::VerifiableElem(TypeExpr *t, TypeExpr *elem, string &why) 
             return false;
         }
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT:
+            // What a coroutine's body knows of its locals at a yield no
+            // verifier could establish of the bytes of a frame.
+            if (t->kind == TY_STRUCT && t->struc->st->coro) {
+                why = cat(TypeStr(t), " is a coroutine's frame, whose state only its body "
+                          "writes");
+                return false;
+            }
             return !AnyField(t, [&](TypeExpr *ft) { return !VerifiableElem(ft, elem, why); });
         case TY_ARRAY: return VerifiableElem(t->arr->sub, elem, why);
         default: return ImageSafe(t, why);
@@ -525,7 +589,7 @@ inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
     switch (t->kind) {
         case TY_INT:
             // The array may be empty, so not even 0 is an index of it (§3.11).
-            if (t->ix) {
+            if (t->ix && !t->ix->opt) {
                 why = cat(TypeStr(t), " has no value every state of ", t->ix->arr->name,
                           " allows");
                 return false;
@@ -538,24 +602,39 @@ inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
             return false;
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT: {
             auto runs = FieldRuns(t);
-            if (t->kind == TY_ENUM) {
-                if (runs.empty()) {
-                    why = cat(TypeStr(t), " has no variants");
-                    return false;
-                }
-                runs = runs.first(1);   // Variant 0 is the default variant.
-            }
-            for (auto &run : runs) {
+            auto filled = [&](const FieldRun &run, string &reason) {
                 for (size_t i = 0; i < run.fields->size(); i++) {
                     auto &f = (*run.fields)[i];
                     if (f.ispad || f.defaultval) continue;
-                    if (!HasDefault((*run.ftypes)[i], why)) {
-                        why = cat("field ", f.name, " has no declared default and ", why);
+                    if (!HasDefault((*run.ftypes)[i], reason)) {
+                        reason = cat("field ", f.name, " has no declared default and ", reason);
                         return false;
                     }
                 }
+                return true;
+            };
+            if (t->kind != TY_ENUM) {
+                for (auto &run : runs) if (!filled(run, why)) return false;
+                return true;
             }
-            return true;
+            if (runs.empty()) {
+                why = cat(TypeStr(t), " has no variants");
+                return false;
+            }
+            // Variant 0 is the default variant.
+            if (filled(runs[0], why)) return true;
+            auto &variants = t->enu->en->variants;
+            why = cat("the default of ", TypeStr(t), " is its first variant, ", variants[0].name,
+                      ", whose ", why);
+            // Where only the order of the variants is in the way, say so.
+            string unused;
+            for (size_t i = 1; i < runs.size(); i++) {
+                if (!filled(runs[i], unused)) continue;
+                why += cat("; ", variants[i].name,
+                           " has a default, which would be used if it were declared first");
+                break;
+            }
+            return false;
         }
         case TY_ARRAY:
             if (t->arr->akind != A_FIXED) return true;   // Empty.
@@ -664,9 +743,6 @@ inline void TypeCheck::ValidateLinear(TypeExpr *t, Line l, int pos) {
         Error(l, cat("linear qualifies a reference, a slice, a struct or an integer handle, not ",
                      TypeStr(ast.BorrowedOf(t)),
                      IsRelRef(t) ? ": a linear relative link has a fixed width" : ""));
-    if (pos == VT_POINTEE)
-        Error(l, cat("a reference to a linear value borrows it, as its plain type: write ",
-                     TypeStr(ast.BorrowedOf(t)), "&, not (", TypeStr(t), ")&"));
     if (pos == VT_GLOBAL && !LinearEmptyable(t))
         Error(l, cat("a global of type ", TypeStr(t), " would hold its obligation for good: a "
                      "global has no scope exit, and nothing could consume it; keep it in a "
@@ -677,12 +753,16 @@ inline void TypeCheck::ValidateLinear(TypeExpr *t, Line l, int pos) {
 // struct, the array of a container.
 inline void TypeCheck::ValidateLinearField(TypeExpr *ft, const Field &f, string_view owner, Line l,
                                            bool root) {
-    if (LinearEmptyable(ft)) return;
     if (ft->kind == TY_ARRAY) {
         if (root) return;
         Error(l, cat("field ", f.name, " of ", owner, " is an array of linear-holding elements (",
                      TypeStr(ft), "), which only a root struct's field or a variable can be"));
     }
+    if (root)
+        Error(l, cat("field ", f.name, " of root ", owner, " holds a linear value (",
+                     TypeStr(ft), "): only an array field of a root struct can hold linear "
+                     "values (§5.5)"));
+    if (LinearEmptyable(ft)) return;
     Error(l, cat("field ", f.name, " of ", owner, " has type ", TypeStr(ft), ", a linear value "
                  "with no empty state: a linear field is read with take(), which leaves it "
                  "empty, so declare it as an optional reference (linear T?) or a slice "
@@ -692,6 +772,8 @@ inline void TypeCheck::ValidateLinearField(TypeExpr *ft, const Field &f, string_
 inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
     if (t->lq) ValidateLinear(t, l, pos);
     switch (t->kind) {
+        case TY_CONSTARG:
+            Error(l, "an integer generic argument is a value, not a type");
         case TY_GENERIC:
             if (t->named->opaque) return;
             Error(l, cat("unknown type: ", t->named->name));
@@ -814,6 +896,9 @@ inline void TypeCheck::ValidatePointee(TypeExpr *t, Line l) {
     // ones substitution makes later.
     if (t->ref->pool && t->ref->pool->type && !HasGenerics(t->ref->sub)) ValidatePool(t);
     ValidateType(t->ref->sub, l, VT_POINTEE);
+    if (t->ref->sub->lq)
+        Error(l, cat("a reference to a linear value borrows it, as its plain type: write ",
+                     TypeStr(ast.BorrowedOf(t->ref->sub)), "&, not (", TypeStr(t->ref->sub), ")&"));
     if (t->ref->lenstorage >= 0 && ClassOf(t->ref->sub) == SC_ROOT)
         Error(l, "root struct references must be plain references, not relative references");
 }
@@ -822,7 +907,7 @@ inline void TypeCheck::ValidatePointee(TypeExpr *t, Line l) {
 // Small type constructors and views.
 
 // A fresh `u8[>..]`: the text str() builds and the image to_bytes() writes
-// (§3.7, docs/design/serialization.md). Fresh per call, since a result type
+// (spec §3.7, §12). Fresh per call, since a result type
 // is the call's own.
 inline TypeExpr *TypeCheck::GrowU8Array(Line l) {
     return ast.ArrayOf(ast.inttypes[IS_U8], A_GROW, l);
@@ -1178,19 +1263,37 @@ inline void TypeCheck::ResolveIndexTypes() {
     }
 }
 
-// The array must never shrink, which only a grow-only one can promise
-// (§5.1), and must be indexable: fixed-size elements.
+// The array must never shrink, which a grow-only global var or a fixed-size
+// global array promises (§3.11, §5.1), and must be indexable: fixed-size
+// elements.
 inline void TypeCheck::ValidateIndexType(TypeExpr *t) {
     auto a = t->ix->arr;
     auto at = a->type;
-    if (!at || !IsArrayKind(at, A_GROW) || !a->isvar)
+    auto fixed = at && IsArrayKind(at, A_FIXED);
+    auto grow = at && IsArrayKind(at, A_GROW) && a->isvar;
+    if (!fixed && !grow)
         Error(t->line, cat("in ", a->name, ": the array of an index type must be a grow-only "
-                           "resizable global var (", a->name, ": T[>..]), not ",
+                           "resizable global var (", a->name, ": T[>..]) or a fixed-size global "
+                           "array (", a->name, ": T[N]), not ",
                            at ? TypeStr(at) : string("an unresolved type"),
                            ", since the type relies on its length never going down (§3.11)"));
     if (ClassOf(at->arr->sub) != SC_FIXED)
         Error(t->line, cat("in ", a->name, ": ", TypeStr(at), " holds variable-size elements, "
                            "which cannot be indexed, so nothing can be an index of it (§3.11)"));
+    if (!t->ix->opt) return;
+    // The width's highest value is the null, so no index may have it. A
+    // grow-only array holds as many elements as its stack's reservation has
+    // room for, which u32 is checked against where the C is compiled
+    // (CodeGen::EmitIndexOptLimits).
+    auto null = IndexNull(t->intstorage);
+    if (fixed && (uint64_t)ArraySize(at->arr) > null)
+        Error(t->line, cat(TypeStr(t), " has no value left for null: ", a->name, " has ",
+                           ArraySize(at->arr), " elements, and ", IntStorageName(t->intstorage),
+                           " names ", null, " beside it (§3.11)"));
+    if (grow && IntBits(t->intstorage) < 32)
+        Error(t->line, cat(TypeStr(t), " cannot name every element ", a->name, " may grow to "
+                           "and null: an optional index of a grow-only array is a u32 or a u64 "
+                           "(§3.11)"));
 }
 
 // The named pool or owner a reference rooted at `r` points into, or null.
@@ -1220,8 +1323,9 @@ inline void TypeCheck::ValidatePool(TypeExpr *t) {
                            "grow-only resizable global (", pool->name, ": T[>..]), not ",
                            pt ? TypeStr(pt) : string("an unresolved type"), " (§3.9)"));
     if (!pool->isvar)
-        Error(t->line, cat("in ", pool->name, ": a relative reference's pool must be a "
-                           "var (§3.9)"));
+        ErrorIn(LocOf(t->line), cat("in ", pool->name, ": a relative reference's pool must be a "
+                                    "var (§3.9)"), Chain(ActiveExpansionTrace()),
+                { (pool->componentowner ? pool->componentowner : pool)->name, false });
     if (!CanContain(pt, t->ref->sub))
         Error(t->line, cat("in ", pool->name, ": ", TypeStr(pool->type),
                            " cannot hold a value of type ", TypeStr(t->ref->sub),
@@ -1281,6 +1385,11 @@ inline bool TypeCheck::CanContainWalk(TypeExpr *t, TypeExpr *of) {
     // A root's component variables enumerate their own regions; the owner
     // itself names only the control record, never all their storage at once.
     if (t->kind == TY_STRUCT && t->struc->st->isroot) return false;
+    // A frame is fixed-size (§7.16), so no array that grows and
+    // no root is part of it. Its fields are asked only for what they could
+    // hold: asking lays the frame out, and that may be from inside the check
+    // of a coroutine its own body calls.
+    if (t->kind == TY_STRUCT && t->struc->st->coro && ClassOf(of) != SC_FIXED) return false;
     if (t->kind == TY_ARRAY) return CanContain(t->arr->sub, of);
     return AnyField(t, [&](TypeExpr *ft) { return CanContain(ft, of); });
 }
@@ -1355,7 +1464,8 @@ inline TypeExpr *TypeCheck::PointeeOf(TypeExpr *t) {
 }
 
 // The variables of frame fi and of the frames up its lexical chain,
-// innermost first: each frame's, as many as are declared by now, then those
+// innermost first: each frame's, as many as are declared by now (or by the
+// defer DeferShrinksLeaving judges, scanvarsend), then those
 // of its lexical parent, or for a default's frame those of the code running
 // it, the frame below. A frame `seen` marks ends the walk, and each frame
 // walked is marked.
@@ -1366,7 +1476,7 @@ inline void TypeCheck::LexicalVars(int fi, vector<bool> *seen,
         auto &fr = frames[fi];
         auto limit = fi == (int)frames.size() - 1 ? (int)vars.size()
                                                   : frames[fi + 1].varbase;
-        for (auto i = limit - 1; i >= fr.varbase; i--) f(vars[i]);
+        for (auto i = std::min(limit, scanvarsend) - 1; i >= fr.varbase; i--) f(vars[i]);
         fi = fr.isdefault ? fi - 1 : fr.lexframe;
     }
 }
@@ -1402,8 +1512,33 @@ inline bool TypeCheck::StaticCanContain(TypeExpr *of) {
 }
 
 // The types of the storage a value of type t leads to through the plain
-// references and slices it holds, at any remove, each once.
+// references and slices it holds, at any remove, each once. Into an empty
+// `out`, a complete graph's answer is the one it gave before, as
+// StableTypeQuery's are (a complete graph stays complete); into a non-empty
+// one the walk stops at the types already there, so it is taken each time.
 inline void TypeCheck::ReachedThroughRefs(TypeExpr *t, vector<TypeExpr *> &out) {
+    if (out.empty()) {
+        if (auto it = reachedthrough.find(t); it != reachedthrough.end()) {
+            out = it->second;
+#ifndef NDEBUG
+            // Assertion builds compare each cached answer with the walk, up
+            // to TypeEq: a pointee loads into a fresh node (LoadType).
+            vector<TypeExpr *> walked;
+            ReachedThroughRefsWalk(t, walked);
+            assert(TypeArgsEq(walked, out));
+#endif
+            return;
+        }
+        if (!typesbuilding && stabletypes.Ready(t)) {
+            ReachedThroughRefsWalk(t, out);
+            reachedthrough[t] = out;
+            return;
+        }
+    }
+    ReachedThroughRefsWalk(t, out);
+}
+
+inline void TypeCheck::ReachedThroughRefsWalk(TypeExpr *t, vector<TypeExpr *> &out) {
     vector<TypeExpr *> work;
     RefPointees(t, work);
     while (!work.empty()) {
@@ -1483,12 +1618,26 @@ inline Roots TypeCheck::RootCandidates(TypeExpr *of, int d, bool globalsonly, bo
     };
     if (!globalsonly) VisibleVars([&](VarDef *v) { if (!v->isglobal) consider(v, d); });
     auto unchecked = false;
-    for (auto g : ast.globals)
-        for (auto gd : g->defs) {
-            consider(gd, 0);
-            for (auto c : gd->components) if (c) consider(c, 0);
-            unchecked = unchecked || (!gd->type && !(g->type && IsRefOrSlice(g->type)));
-        }
+    auto global = [&](VarDecl *g, VarDef *gd) {
+        consider(gd, 0);
+        for (auto c : gd->components) if (c) consider(c, 0);
+        unchecked = unchecked || (!gd->type && !(g->type && IsRefOrSlice(g->type)));
+    };
+    auto settled = globalsdone && !typesbuilding && stabletypes.Ready(of);
+    auto known = settled ? globalcands.find(of) : nullptr;
+    if (known) {
+        for (auto [g, gd] : *known) global(g, gd);
+    } else {
+        vector<pair<VarDecl *, VarDef *>> cands;
+        for (auto g : ast.globals)
+            for (auto gd : g->defs) {
+                global(g, gd);
+                if (settled && (!stabletypes.Ready(gd->type) || IsRefOrSlice(gd->type) ||
+                                ClassOf(gd->type) == SC_ROOT || CanContain(gd->type, of)))
+                    cands.push_back({ g, gd });
+            }
+        if (settled) globalcands[of] = std::move(cands);
+    }
     // A writable reference or slice is never given static data but a null or an
     // empty slice (§9.5: literals only go into const slots), which point at no
     // storage, so static data does not stand beside a real candidate for one.
@@ -1550,12 +1699,18 @@ inline Roots TypeCheck::ReadBackRoot(TypeExpr *rt, const Roots &container, bool 
         // views that storage holds (RootAlt::classread).
         auto from = c.exact ? croot : nullptr;
         auto classread = from && IsClassRoot(croot);
+        // A variable of a function around the body, whose stores say what it
+        // holds: read by this as by its name.
+        if (croot && croot->type && OuterLocal(croot)) NoteEnvRead(croot);
         // A holder whose contents point nowhere yet (Roots::unknown).
         if (croot && !croot->isglobal && croot->contents.Unknown()) {
             out.unknown = true;
             continue;
         }
-        if (byteview) {
+        // For read-only bytes in a global holder the store record says
+        // which arrays they can view. Keep that source even for ordinary
+        // slices, which need no byte-view mark for alias checks.
+        if (byteview || (croot && croot->isglobal && !IsBoundVar(croot) && HasByteSlot(rt))) {
             // A byte view can point at any typed storage: the container's
             // contents where they are known, else the container as a bound.
             if (from && !croot->isglobal && !croot->contents.None()) {
@@ -1673,6 +1828,161 @@ inline bool TypeCheck::ContentsReadBack(VarDef *h, TypeExpr *of, Roots &out) {
     if (!known) return false;
     out.Add(r);
     return true;
+}
+
+// Adds to out where a view of type t, or what a holder of type t holds,
+// points when it was read out of the storage `at` names, by the record of
+// that storage: a holder of the activation being checked, named exactly.
+// False, with nothing added, where there is none. A body nested in the
+// holder's function has none: the calls still running around it may have
+// stored into the holder, which this does not ask (JoinOpenStores).
+inline bool TypeCheck::HeldViewsAt(const RootAlt &at, TypeExpr *t, Roots &out) {
+    auto h = at.root;
+    if (!at.exact || !h || IsTemp(h) || !h->type || h->isglobal || h->contentbyteview)
+        return false;
+    if (!h->ownerspec || h->ownerspec != frames.back().spec || frames.back().isfunval) return false;
+    return ContentsReadBack(h, IsRefOrSlice(t) ? PointeeOf(t) : nullptr, out);
+}
+
+// A byte view is stored in v's storage: the root struct v is a field of
+// (RootComponent) holds one too from here on. A loop around the store feeds
+// that back to what its head reads, as it does the view's roots (AddContents);
+// what a parameter's storage holds as the body begins (`store` false) is no
+// such change.
+inline void TypeCheck::NoteByteViewIn(VarDef *v, bool store) {
+    for (; v && !v->contentbyteview; v = v->componentowner) {
+        v->contentbyteview = true;
+        if (store) NoteFact(v, ActivationFloor(v));
+    }
+}
+
+// The storage that store e put a byte view in may be one that the bodies on
+// the path to it, from the one whose variable or parameter's class e's
+// container is on, name by the class of another parameter as well, whatever
+// their calls passed: each class that may hold the slot stored into, by the
+// types its parameters lead to, holds a byte view from here on.
+inline void TypeCheck::NoteByteViewAliases(const StoreEvent &e) {
+    auto x = e.container;
+    auto owner = x;
+    while (owner->componentowner) owner = owner->componentowner;
+    // The slot lies in storage of this type: a root struct's field, which no
+    // other storage is, or what the path to it reached (StoreEvent::reached).
+    auto base = x->componentbase;
+    auto slotin = base ? LoadType(GetStructInst(base)->ftypes[x->componentfield])
+                       : e.reached ? e.reached : x->type ? LoadType(x->type) : nullptr;
+    auto overlaps = [&](TypeExpr *t) {
+        return base && ClassOf(t) == SC_ROOT ? TypeEq(ast.PlainOf(t), base)
+                                             : !slotin || TypesOverlap(t, slotin);
+    };
+    auto leads = [&](TypeExpr *t) {
+        vector<TypeExpr *> ps;
+        ReachedThroughRefs(t, ps);
+        return any_of(ps.begin(), ps.end(), overlaps);
+    };
+    auto mark = [&](VarDef *v, TypeExpr *t) {
+        if (!HoldsPlainRef(t)) return;
+        if (ClassOf(t) != SC_ROOT) {
+            if (overlaps(t) || leads(t)) NoteByteViewIn(v);
+            return;
+        }
+        auto &ftypes = GetStructInst(t)->ftypes;
+        for (size_t f = 0; f < ftypes.size(); f++) {
+            auto ft = ftypes[f];
+            if (!ft || !HoldsPlainRef(ft)) continue;
+            auto same = base && TypeEq(ast.PlainOf(t), base) ? (int)f == x->componentfield
+                                                              : !base && overlaps(LoadType(ft));
+            if (same || leads(ft)) NoteByteViewIn(RootComponent(v, t, (int)f));
+        }
+    };
+    set<FnSpec *> seen;
+    for (auto fi = (int)frames.size() - 1; fi >= 0; fi--) {
+        auto s = frames[fi].spec;
+        if (!s || frames[fi].isfunval || !seen.insert(s).second) continue;
+        if (!owner->isglobal && owner->ownerspec == s) break;
+        for (size_t p = 0; p < s->params.size(); p++) {
+            auto pt = s->argtypes[p];
+            auto isdistinct = s->sf->params[p].isdistinct;
+            auto each = [&](VarDef *cls, TypeExpr *t) {
+                if (IsClassRoot(cls) && !isdistinct && MayAlias(cls, x)) mark(cls, t);
+            };
+            // A holder parameter's class stands for what its references lead
+            // to, as a reference parameter's view does for the holder's there.
+            vector<TypeExpr *> ps;
+            if (IsRefOrSlice(pt)) each(ParamClass(s, p), PointeeOf(pt));
+            else RefPointees(pt, ps);
+            for (auto t : ps) each(ParamClass(s, p), t);
+            if (auto view = ViewClassOf(s, p)) {
+                ps.clear();
+                RefPointees(LoadType(pt->ref->sub), ps);
+                for (auto t : ps) each(view, t);
+            }
+        }
+        // The classes of the activations around a class's own stand for
+        // storage outside those, whose calls pass its own the store.
+        if (find(s->classroots.begin(), s->classroots.end(), owner) != s->classroots.end()) break;
+    }
+}
+
+// Whether a byte view is on record as stored in r's storage. A field of a
+// root struct that a parameter's class only leads to, through the references
+// its storage holds, has no record but that class's (RootArg::bytefields
+// tells apart the fields of the root struct a parameter points at).
+inline bool TypeCheck::ByteViewIn(VarDef *r) {
+    for (; r; r = r->componentowner) {
+        if (r->contentbyteview) return true;
+        // A function may run again after any global store. A global
+        // initializer itself only sees the stores preceding it.
+        if (r->isglobal && !globalviews.empty() && CurRealFrame().spec) {
+            auto g = r;
+            while (g->componentowner) g = g->componentowner;
+            if (globalviews.count({ g->globalindex, string(r->name) })) return true;
+        }
+        auto o = r->componentowner;
+        if (!o || !IsClassRoot(o) ||
+            (o->classpointee && TypeEq(ast.PlainOf(o->classpointee), r->componentbase)))
+            return false;
+    }
+    return false;
+}
+
+// Where the owner is known, its own stores decide. During global
+// initialization a body can also reach globals not yet declared.
+inline bool TypeCheck::HoldsByteView(VarDef *r, TypeExpr *t) {
+    return r && (ByteViewIn(r) || (r->heldholder && r->heldholder->contentbyteview) ||
+                 (r == anyglobal && !globalviews.empty() && HasByteSlot(t)));
+}
+
+// Whether a value of type t is a view of read-only bytes, which a byte view
+// may be, or holds one by value.
+inline bool TypeCheck::HasByteSlot(TypeExpr *t) {
+    if (IsRefOrSlice(t)) return t->cq && IsU8(PointeeOf(t));
+    if (t->kind == TY_ARRAY) return HasByteSlot(t->arr->sub);
+    return AnyField(t, [&](TypeExpr *ft) { return HasByteSlot(ft); });
+}
+
+inline bool TypeCheck::HoldsByteView(const Roots &at, TypeExpr *t) {
+    return at.Any([&](const RootAlt &a) {
+        if (!a.root) return !a.exact && !globalviews.empty() && HasByteSlot(t);
+        if (IsTemp(a.root)) return false;
+        // Read by a nested body as by the variable's name (FnSpec::envreads).
+        if (a.root->type && OuterLocal(a.root)) NoteEnvRead(a.root);
+        return HoldsByteView(a.root, t);
+    });
+}
+
+inline bool TypeCheck::ReachesU8(TypeExpr *t) {
+    vector<TypeExpr *> ps;
+    ReachedThroughRefs(t, ps);
+    return any_of(ps.begin(), ps.end(), [&](TypeExpr *pt) { return IsU8(pt); });
+}
+
+// Whether a value of type t that lies in the storage `at` names may lead to
+// a byte view, by the record of that storage and of everything the
+// references stored there lead to. At any step a call's result may be
+// bounded by the holder it came from, whose contents still matter.
+inline bool TypeCheck::LeadsToByteView(const Roots &at, TypeExpr *t) {
+    if (!hasbyteviews || !ReachesU8(t)) return false;
+    return HoldsByteView(ReachHeld(at, true), t);
 }
 
 // "was read out of `slots` and may point into `pool` or `spare`": the
@@ -1828,7 +2138,7 @@ inline string TypeCheck::LibraryParamArg(VarDef *root) {
     if (!root || !f.spec || !f.call || !ast.StdlibFile(f.sf->line.fileidx)) return "";
     auto an = f.call->ValueArgNodes();
     for (size_t p = 0; p < f.spec->params.size() && p < an.size(); p++)
-        if (f.spec->params[p]->ref.Root() == root) return ExprStr(an[p]);
+        if (ParamClass(f.spec, p) == root) return ExprStr(an[p]);
     return "";
 }
 

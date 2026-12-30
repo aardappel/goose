@@ -1,5 +1,5 @@
 // A field the code has just emptied takes a new value by assignment
-// (docs/design/ownership.md 4.6): in a struct variable, through a linear
+// (§5.5): in a struct variable, through a linear
 // handle, and through a plain reference, which answers for what was
 // emptied through it since anything could have filled it.
 struct Buf { n: i64 }

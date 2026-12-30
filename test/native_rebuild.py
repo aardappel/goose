@@ -1,6 +1,7 @@
 """When a native part is built again: a program's own C edited after a build
 is compiled again for both `goose build` and `goose run`, but not when the
-program is named by another path, and an extern fn added to the program
+program is named by another path, and so is C whose header or #included C
+file was edited, or whose header is gone (the build then fails); an extern fn added to the program
 without touching its C rebuilds the JIT library, whose symbol table names
 every extern fn. Two C files of one name in different directories each have
 an object of their own. --debug builds the program's own C for a debugger,
@@ -10,13 +11,15 @@ of a directory its sidecar excludes.
 
 A CMake package is configured again when its cmake_options change, including
 after a configure that failed for want of one; a cmake_target its project
-does not define is reported at configure; a target compiled as C++ that
+does not define is reported at configure; a project that runs `goose` is
+given the running compiler's path, not the one on PATH; a target compiled as C++ that
 publishes a C++ standard to what links it builds, for both runs; built again
 with nothing changed, the files the compiler generates for CMake keep their
 times; and a program's own CMake target builds whether the program is named
 by a relative path, from its directory or by its absolute path."""
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -83,6 +86,44 @@ def check_native_rebuild(exe, base, *, jit):
         impl(11)
         expect([exe, "build", "-o", app, source], None, "goose build after editing the C")
         expect([app], ["11"], "the program built after editing the C")
+
+        # A header the C includes, and a C file it #includes, edited after a
+        # build: the C is compiled again; a header gone fails the build.
+        hdr = root / "hdr_src"
+        hdr.mkdir()
+        tc.write_text(hdr / "hdr.build", 'c_sources = ["hdr_impl.c"];\n')
+        tc.write_text(hdr / "hdr.goose", "import std;\nextern fn hdr_val() -> i64;\n"
+                      "fn main() { print(hdr_val()); }\n")
+        tc.write_text(hdr / "hdr_impl.c", '#include <stdint.h>\n#include "hdr_val.h"\n'
+                      '#include "hdr_part.c"\n'
+                      "int64_t hdr_val(void) { return HDR_VAL + hdr_part(); }\n")
+
+        def header(value):
+            tc.write_text(hdr / "hdr_val.h", f"#define HDR_VAL {value}\n")
+
+        def part(value):
+            tc.write_text(hdr / "hdr_part.c", f"static int64_t hdr_part(void) {{ return {value}; }}\n")
+
+        hdrapp = root / ("hdr" + tc.EXE_SUFFIX)
+        header(1)
+        part(10)
+        expect([exe, "build", "-o", hdrapp, hdr / "hdr.goose"], None, "goose build of C with a header")
+        expect([hdrapp], ["11"], "the program built from C with a header")
+        # Each edit changes the size too, as the rebuilds above: a file's time
+        # may not tell two writes a moment apart.
+        header(20)
+        expect([exe, "build", "-o", hdrapp, hdr / "hdr.goose"], None, "goose build after editing the header")
+        expect([hdrapp], ["30"], "the program built after editing the header")
+        part(300)
+        expect([exe, "build", "-o", hdrapp, hdr / "hdr.goose"], None,
+               "goose build after editing a C file the C includes")
+        expect([hdrapp], ["320"], "the program built after editing a C file the C includes")
+        (hdr / "hdr_val.h").unlink()
+        expect_failure([exe, "build", "-o", hdrapp, hdr / "hdr.goose"], "hdr_val.h",
+                       "goose build after removing the header")
+        header(4000)
+        if jit:
+            expect([exe, "run", hdr / "hdr.goose"], ["4300"], "goose run of C with a header")
 
         # Two C files of one name, in different directories.
         twin = root / "twin"
@@ -208,6 +249,32 @@ def check_native_rebuild(exe, base, *, jit):
                        "names the CMake target nosuch, which",
                        "goose build of a package naming a target its project does not define")
 
+        # A project that runs the compiler finds the running one in
+        # GOOSE_EXECUTABLE, whatever PATH holds.
+        sidecar, user, app = package(
+            "gx",
+            "cmake_minimum_required(VERSION 3.20)\nproject(gx C)\n"
+            "if(NOT DEFINED GOOSE_EXECUTABLE)\n"
+            '    message(FATAL_ERROR "gx was given no GOOSE_EXECUTABLE")\n'
+            "endif()\n"
+            'file(REAL_PATH "${GOOSE_EXECUTABLE}" found)\n'
+            'file(REAL_PATH "${GX_EXPECTED}" expected)\n'
+            "if(NOT found STREQUAL expected)\n"
+            '    message(FATAL_ERROR "gx was given ${found}, not ${expected}")\n'
+            "endif()\n"
+            'execute_process(COMMAND "${GOOSE_EXECUTABLE}" version RESULT_VARIABLE status OUTPUT_QUIET)\n'
+            "if(NOT status EQUAL 0)\n"
+            '    message(FATAL_ERROR "gx could not run ${GOOSE_EXECUTABLE}")\n'
+            "endif()\n"
+            "add_library(gx STATIC gx.c)\n",
+            {"gx.c": "#include <stdint.h>\nint64_t gx_five(void) { return 5; }\n"},
+            "namespace gx;\nextern fn gx_five() -> i64;\n"
+            "fn f(x: i64) -> i64 { gx_five() + x }\n")
+        tc.write_text(sidecar, 'cmake_target = "gx";\n'
+                               f'cmake_options = ["GX_EXPECTED={Path(exe).resolve().as_posix()}"];\n')
+        expect([exe, "build", "-o", app, user], None, "goose build of a package that runs goose")
+        expect([app], ["12"], "the program using a package that runs goose")
+
         # A C++ target publishing the standard it needs.
         sidecar, user, app = package(
             "cxx",
@@ -267,4 +334,36 @@ def check_native_rebuild(exe, base, *, jit):
             expect([exe, "build", "-o", ownapp, path], None,
                    f"goose build of a program with a CMake target of its own {how}", cwd=cwd)
             expect([ownapp], ["9"], f"the program with a CMake target of its own, built {how}")
+
+        # Only the C file changes when the tag moves. The sidecar and
+        # extern names stay the same across both checkouts.
+        git = shutil.which("git")
+        if git:
+            env["GIT_ALLOW_PROTOCOL"] = "file"
+            sidecar, user, app = package(
+                "rev", "cmake_minimum_required(VERSION 3.20)\nproject(rev C)\n"
+                "add_library(rev STATIC rev.c)\n", {},
+                "namespace rev;\nextern fn rev_f(x: i64) -> i64;\n"
+                "fn f(x: i64) -> i64 { rev_f(x) }\n")
+            repo = sidecar.parent
+            tc.write_text(sidecar, 'cmake_target = "rev";\n')
+            tc.write_text(user, user.read_text().replace("./pkgs/rev", repo.as_uri() + "@v1"))
+
+            def run_git(*args):
+                expect([git, "-c", "user.name=goose", "-c", "user.email=goose@example.com",
+                        "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+                       None, f"git {' '.join(args)}", cwd=repo)
+
+            run_git("init", "-q")
+            for factor in (2, 33):
+                tc.write_text(repo / "rev.c", "#include <stdint.h>\n"
+                              f"int64_t rev_f(int64_t x) {{ return {factor} * x; }}\n")
+                run_git("add", ".")
+                run_git("commit", "-qm", f"multiply by {factor}")
+                run_git("tag", "-f", "v1")
+                expect([exe, "fetch", "--update", user], None, "fetch of a CMake package")
+                expect([exe, "build", "-o", app, user], None, "build of a fetched CMake package")
+                expect([app], [str(7 * factor)], "program using the fetched CMake package")
+                if jit:
+                    expect([exe, "run", user], [str(7 * factor)], "run of a fetched CMake package")
     return None

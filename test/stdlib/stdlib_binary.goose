@@ -94,6 +94,34 @@ fn main() {
     let goodname, goodnameok = binary::read_name(names, 4);
     assert(goodnameok && goodname == "A" && names.pos == 4);
 
+    // Adjacent strings have no padding. Even the empty one consumes its NUL.
+    var table: u8[7] = [65, 0, 0, 255, 66, 0, 67];
+    var strings = binary::reader(table);
+    let first, first_ok = binary::read_cstring(strings);
+    assert(first_ok && first == "A" && strings.pos == 2);
+    let blank, blank_ok = binary::read_cstring(strings);
+    assert(blank_ok && blank.len == 0 && strings.pos == 3);
+    let raw, raw_ok = binary::read_cstring(strings);
+    assert(raw_ok && raw == table[3..5] && strings.pos == 6);
+    table[0] = 90;
+    assert(first == "Z"); // The result borrows the input.
+    let missing, missing_ok = binary::read_cstring(strings);
+    assert(!missing_ok && missing.len == 0 && strings.pos == 6);
+    let last, last_ok = binary::read_name(strings, 1);
+    assert(last_ok && last == "C" && strings.pos == 7);
+    for at in [-1, 7, 8, 9223372036854775807, -9223372036854775807 - 1] {
+        strings.pos = at;
+        let bytes, ok = binary::read_cstring(strings);
+        assert(!ok && bytes.len == 0 && strings.pos == at);
+    }
+    // The terminator is in the parent, not the subreader.
+    var outer = binary::reader(table);
+    var window, window_ok = binary::subreader(outer, 1);
+    let partial, partial_ok = binary::read_cstring(window);
+    assert(window_ok && !partial_ok && partial.len == 0 && window.pos == 0);
+    let whole, whole_ok = binary::read_cstring(table[..2], 0);
+    assert(whole_ok && whole == "Z" && outer.pos == 1);
+
     // Every width, both byte orders. wide holds 0x0102030405060708, then
     // 1.5f32 and 1.5f64 little-endian, then the same two big-endian.
     let wide: u8[32] = [1, 2, 3, 4, 5, 6, 7, 8,
@@ -264,5 +292,172 @@ fn main() {
     let view, viewok = binary::read_name(borrowed_child, 4);
     source[0] = 90;
     assert(borrowedok && viewok && view == "ZBCD");
+
+    // ULEB128 and SLEB128: canonical writes, boundary values, padded reads,
+    // overflow/truncation rejection, subreader clipping and cursor rollback.
+    out.clear();
+    out.push(0xaa); // Existing prefix stays intact.
+    binary::write_uleb128(out, 0);
+    binary::write_uleb128(out, 127);
+    binary::write_uleb128(out, 128);
+    binary::write_uleb128(out, 624485);
+    let uleb_expect: u8[8] = [0xaa, 0x00, 0x7f, 0x80, 0x01, 0xe5, 0x8e, 0x26];
+    assert(out.len == 8 && out[..] == uleb_expect[..]);
+
+    out.clear();
+    let uleb_vals: u64[10] = [
+        0, 1, 127, 128, 16383, 16384, 624485,
+        0x7fffffffffffffff, 0x8000000000000000, 18446744073709551615
+    ];
+    let uleb_lens: i64[10] = [1, 1, 1, 2, 2, 3, 3, 9, 10, 10];
+    for i in 0..10 {
+        let start = out.len;
+        binary::write_uleb128(out, uleb_vals[i]);
+        assert(out.len - start == uleb_lens[i]);
+        let v, n, ok = binary::read_uleb128(out, start);
+        assert(ok && v == uleb_vals[i] && n == uleb_lens[i]);
+    }
+    var ur = binary::reader(out);
+    for i in 0..10 {
+        let before = ur.pos;
+        let v, ok = binary::read_uleb128(ur);
+        assert(ok && v == uleb_vals[i] && ur.pos == before + uleb_lens[i]);
+    }
+    assert(ur.pos == out.len);
+    let ueof, ueof_ok = binary::read_uleb128(ur);
+    assert(!ueof_ok && ueof == 0 && ur.pos == out.len);
+
+    // SLEB128 exact canonical bytes for DWARF and sign-boundary vectors.
+    out.clear();
+    out.push(0xbb);
+    binary::write_sleb128(out, 0);
+    binary::write_sleb128(out, 63);
+    binary::write_sleb128(out, 64);
+    binary::write_sleb128(out, -1);
+    binary::write_sleb128(out, -64);
+    binary::write_sleb128(out, -65);
+    binary::write_sleb128(out, -123456);
+    let sleb_expect: u8[12] = [0xbb, 0x00, 0x3f, 0xc0, 0x00, 0x7f, 0x40, 0xbf, 0x7f, 0xc0, 0xbb, 0x78];
+    assert(out.len == 12 && out[..] == sleb_expect[..]);
+
+    out.clear();
+    let sleb_vals: i64[19] = [
+        0, 1, 63, 64, 127, 128, -1, -64, -65, -128, -123456,
+        8191, 8192, -8192, -8193,
+        4611686018427387903, 4611686018427387904,
+        -4611686018427387904, -4611686018427387905
+    ];
+    let sleb_lens: i64[19] = [1, 1, 1, 2, 2, 2, 1, 1, 2, 2, 3, 2, 3, 2, 3, 9, 10, 9, 10];
+    for i in 0..19 {
+        let start = out.len;
+        binary::write_sleb128(out, sleb_vals[i]);
+        assert(out.len - start == sleb_lens[i]);
+        let v, n, ok = binary::read_sleb128(out, start);
+        assert(ok && v == sleb_vals[i] && n == sleb_lens[i]);
+    }
+    // Extremes and every negative sign-extension width (1..9 bytes).
+    let i64_min: i64 = -9223372036854775807 - 1;
+    let i64_max: i64 = 9223372036854775807;
+    let sleb_extremes: i64[2] = [i64_min, i64_max];
+    for v in sleb_extremes {
+        let start = out.len;
+        binary::write_sleb128(out, v);
+        assert(out.len - start == 10);
+        let got, n, ok = binary::read_sleb128(out, start);
+        assert(ok && got == v && n == 10);
+    }
+    var neg_shift = 0;
+    while neg_shift < 63 {
+        let v = -(1 << neg_shift);
+        var tmp: u8[>..] = [];
+        binary::write_sleb128(tmp, v);
+        let got, n, ok = binary::read_sleb128(tmp, 0);
+        assert(ok && got == v && n == tmp.len);
+        neg_shift += 7;
+    }
+    var sr = binary::reader(out);
+    for i in 0..19 {
+        let before = sr.pos;
+        let v, ok = binary::read_sleb128(sr);
+        assert(ok && v == sleb_vals[i] && sr.pos == before + sleb_lens[i]);
+    }
+    let smin, smin_ok = binary::read_sleb128(sr);
+    let smax, smax_ok = binary::read_sleb128(sr);
+    assert(smin_ok && smin == i64_min && smax_ok && smax == i64_max && sr.pos == out.len);
+    let seof, seof_ok = binary::read_sleb128(sr);
+    assert(!seof_ok && seof == 0 && sr.pos == out.len);
+
+    // Padded non-minimal encodings up to 10 bytes are accepted.
+    let u_pad2: u8[2] = [0x80, 0x00];
+    let up2, up2n, up2ok = binary::read_uleb128(u_pad2, 0);
+    assert(up2ok && up2 == 0 && up2n == 2);
+    let u_pad10: u8[10] = [0xaa, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00];
+    let up10, up10n, up10ok = binary::read_uleb128(u_pad10, 0);
+    assert(up10ok && up10 == 42 && up10n == 10);
+    let s_pad2: u8[2] = [0xff, 0x7f];
+    let sp2, sp2n, sp2ok = binary::read_sleb128(s_pad2, 0);
+    assert(sp2ok && sp2 == -1 && sp2n == 2);
+    let s_pad10_pos: u8[10] = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00];
+    let sp10p, sp10pn, sp10pok = binary::read_sleb128(s_pad10_pos, 0);
+    assert(sp10pok && sp10p == 0 && sp10pn == 10);
+    let s_pad10_neg: u8[10] = [0xd6, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f];
+    let sp10n, sp10nn, sp10nok = binary::read_sleb128(s_pad10_neg, 0);
+    assert(sp10nok && sp10n == -42 && sp10nn == 10);
+
+    // Exhaustive 10th-byte check (all 256 byte values, with an 11th terminator byte).
+    var tenth: u8[11] = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00, 0x00];
+    for b in 0..256 {
+        tenth[9] = b as u8;
+        let uv, un, uok = binary::read_uleb128(tenth, 0);
+        if b == 0 {
+            assert(uok && uv == 0 && un == 10);
+        } else if b == 1 {
+            assert(uok && uv == 0x8000000000000000 && un == 10);
+        } else {
+            assert(!uok && uv == 0 && un == 0);
+        }
+        let sv, sn, sok = binary::read_sleb128(tenth, 0);
+        if b == 0x00 {
+            assert(sok && sv == 0 && sn == 10);
+        } else if b == 0x7f {
+            assert(sok && sv == i64_min && sn == 10);
+        } else {
+            assert(!sok && sv == 0 && sn == 0);
+        }
+    }
+
+    // Empty, truncated, and subreader-clipped inputs fail cleanly without moving pos.
+    let empty_u, empty_un, empty_uok = binary::read_uleb128(out[..0], 0);
+    let empty_s, empty_sn, empty_sok = binary::read_sleb128(out[..0], 0);
+    assert(!empty_uok && empty_u == 0 && empty_un == 0);
+    assert(!empty_sok && empty_s == 0 && empty_sn == 0);
+    let unterminated: u8[9] = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80];
+    for len in 1..10 {
+        let tu, tun, tuok = binary::read_uleb128(unterminated[..len], 0);
+        let ts, tsn, tsok = binary::read_sleb128(unterminated[..len], 0);
+        assert(!tuok && tu == 0 && tun == 0 && !tsok && ts == 0 && tsn == 0);
+    }
+    let multi: u8[3] = [0xe5, 0x8e, 0x26];
+    var leb_parent = binary::reader(multi);
+    var leb_clip, leb_clip_ok = binary::subreader(leb_parent, 2);
+    let cu, cu_ok = binary::read_uleb128(leb_clip);
+    let cs, cs_ok = binary::read_sleb128(leb_clip);
+    assert(leb_clip_ok && !cu_ok && cu == 0 && !cs_ok && cs == 0 && leb_clip.pos == 0);
+    // Fallback read works after failed LEB128 read (pos preserved, no sticky error).
+    let fb, fb_ok = binary::read_u8(leb_clip);
+    assert(fb_ok && fb == 0xe5 && leb_clip.pos == 1);
+
+    // Hostile offsets and cursor positions fail safely without wraparound.
+    var leb_bad = binary::reader(multi);
+    for at in [-1, 3, 4, 9223372036854775807, i64_min] {
+        let bu, bun, buok = binary::read_uleb128(multi, at);
+        let bs, bsn, bsok = binary::read_sleb128(multi, at);
+        assert(!buok && bu == 0 && bun == 0 && !bsok && bs == 0 && bsn == 0);
+        leb_bad.pos = at;
+        let rbu, rbuok = binary::read_uleb128(leb_bad);
+        let rbs, rbsok = binary::read_sleb128(leb_bad);
+        assert(!rbuok && rbu == 0 && !rbsok && rbs == 0 && leb_bad.pos == at);
+    }
+
     print("binary: checked offsets, widths, byte orders, names, cursors, subreaders and writes passed");
 }

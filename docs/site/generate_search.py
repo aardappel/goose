@@ -1,37 +1,17 @@
 #!/usr/bin/env python3
+import hashlib
 import json
 import os
 import re
-import glob
-import hashlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SITE = os.path.dirname(os.path.abspath(__file__))
 
-# Copy logic from build.py
-pages = []
-pages.append(("README.md", "index.html"))
-pages.append(("docs/index.md", "docs/index.html"))
-for src in sorted(glob.glob(os.path.join(ROOT, "docs", "*.md"))):
-    name = os.path.basename(src)
-    if name != "index.md":
-        pages.append(("docs/" + name, "docs/" + name[:-3] + ".html"))
-for src in sorted(glob.glob(os.path.join(ROOT, "docs", "design", "*.md"))):
-    name = os.path.basename(src)
-    pages.append(("docs/design/" + name, "docs/design/" + name[:-3] + ".html"))
-pages.append(("docs/site/README.md", "docs/site/index.html"))
-pages.append(("samples/README.md", "samples/index.html"))
-for src in sorted(glob.glob(os.path.join(ROOT, "bench", "*.md"))):
-    name = os.path.basename(src)
-    pages.append(("bench/" + name, "bench/" + name[:-3] + ".html"))
-pages.append(("vscode/README.md", "vscode/index.html"))
-pages.append(("test/goose_in_goose/README.md", "test/goose_in_goose/index.html"))
 
 def slug(h):
-    # Matches pandoc's gfm auto identifiers
-    h = re.sub(r'<[^>]+>', '', h).lower()
+    # Matches pandoc's gfm auto identifiers.
+    h = re.sub(r'(`[^`]*`)|<[^>]+>', lambda m: m.group(1) or '', h).strip().lower()
     h = re.sub(r'[^\w\- ]', '', h)
-    return h.strip().replace(' ', '-')
+    return h.replace(' ', '-')
 
 
 def plain(text):
@@ -42,7 +22,7 @@ def plain(text):
     return re.sub(r'\s+', ' ', text).strip()
 
 
-def build_index(out_dir):
+def build_index(out_dir, pages):
     search_index = []
     for src_rel, out_url in pages:
         src_path = os.path.join(ROOT, src_rel)
@@ -58,15 +38,19 @@ def build_index(out_dir):
                 page_title = plain(m.group(1))
                 break
 
-        # One entry per section, code blocks included
         sections = [(page_title, "", [])]
         in_code = False
+        seen = {}
         for line in lines:
             if line.startswith("```"):
                 in_code = not in_code
             m = None if in_code else re.match(r'^(#{1,4})\s+(.*)', line)
             if m:
-                sections.append((plain(m.group(2)), slug(m.group(2)), []))
+                base = slug(m.group(2))
+                count = seen.get(base, 0)
+                seen[base] = count + 1
+                anchor = base if count == 0 else f"{base}-{count}"
+                sections.append((plain(m.group(2)), anchor, []))
             else:
                 sections[-1][2].append(line)
 
@@ -82,7 +66,6 @@ def build_index(out_dir):
             })
 
     data = json.dumps(search_index, separators=(',', ':')).encode('utf-8')
-    # Content hash in the name lets the browser cache the file forever
     name = 'search.%s.json' % hashlib.sha256(data).hexdigest()[:10]
     with open(os.path.join(out_dir, name), 'wb') as f:
         f.write(data)

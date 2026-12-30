@@ -17,7 +17,7 @@ fn show(out: u8[>..]&, field: u8[:]) {
 fn dump(name: u8[:], text: u8[:], sep: u8) {
     var line: u8[>..] = [];
     format(line, name, ":");
-    let ok = csv::each_record(text, sep) { fields =>
+    let error = csv::each_record(text, sep) { fields =>
         line.append(" [");
         for f, i in fields {
             if i > 0 { line.push('|'); }
@@ -25,11 +25,40 @@ fn dump(name: u8[:], text: u8[:], sep: u8) {
         }
         line.push(']');
     };
-    if !ok { line.append(" malformed"); }
+    if error >= 0 { line.append(" malformed"); }
     print(line);
 }
 
+// The offset is relative to the input bytes, not to the field or line.
+fn check_offset(text: u8[:], sep: u8, expected: i64, rows: i64) {
+    var count = 0;
+    let error = csv::each_record(text, sep) { fields =>
+        assert(fields.len > 0);
+        count++;
+    };
+    assert(error == expected && count == rows);
+}
+
 fn main() {
+    check_offset("", ',', -1, 0);
+    check_offset("a,b\r\n", ',', -1, 1);
+    check_offset("\"a\"\"b\";x", ';', -1, 1);
+    check_offset("ok\r\né\"x", ',', 6, 1);
+    check_offset("ok\n\"a\nb\"!", ',', 8, 1);
+    check_offset("ok;1\r\n\"a\"\rx", ';', 9, 1);
+    check_offset("ok;1\r\n\"a\";b\"", ';', 11, 1);
+    let unclosed = "ok\n\"a\nb\"\"";
+    check_offset(unclosed, ',', unclosed.len, 1);
+
+    // A block can stop before a malformed record is scanned.
+    fn stop_early(text: u8[:]) -> i64 {
+        let error = csv::each_record(text) { fields =>
+            if fields[0] == "done" { return 42; }
+        };
+        return error;
+    }
+    assert(stop_early("done\nmissing\"") == 42);
+
     dump("plain", "a,b,c\n1,2,3\n", ',');
     dump("no final break", "a,b\nc,d", ',');
     dump("crlf", "a,b\r\nc,d\r\n", ',');
@@ -98,7 +127,7 @@ fn main() {
             at++;
         }
         records++;
-    };
+    } == -1;
     print(ok, " ", records, " records, ", at, " fields, ", wrong, " wrong");
 
     var fields: u8[>..] = [];

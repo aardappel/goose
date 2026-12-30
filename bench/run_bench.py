@@ -230,7 +230,8 @@ BENCHMARKS = [
         what="Integrate N particles for 200 steps of f32 vector math.",
         sizes=[100000, 1000000, 4000000],
         goose=[dict(label="goose AoS, elementwise", file="particles.goose"),
-               dict(label="goose AoS, per component", file="particles_scalar.goose")],
+               dict(label="goose AoS, per component", file="particles_scalar.goose"),
+               dict(label="goose AoS, elementwise, par for (threads)", file="particles_par.goose")],
         cpp=[dict(label="cpp AoS, per component", file="particles.cpp", variant=0, tier="expert"),
              dict(label="cpp AoS, elementwise", file="particles.cpp", variant=2, tier="idiomatic"),
              dict(label="cpp SoA", file="particles.cpp", variant=1, tier="expert")],
@@ -359,7 +360,8 @@ BENCHMARKS = [
         param="W",
         sizes=[1024, 2048, 8192],
         goose=[dict(label="goose flat indexing", file="blur.goose"),
-               dict(label="goose row slices", file="blur_rows.goose")],
+               dict(label="goose row slices", file="blur_rows.goose"),
+               dict(label="goose par for rows, simd for pixels (threads)", file="blur_par.goose")],
         cpp=[dict(label="cpp flat indexing", file="blur.cpp", variant=0, tier="idiomatic"),
              dict(label="cpp row pointers", file="blur.cpp", variant=1, tier="expert")],
         rust=[dict(label="rust flat indexing", file="blur_index.rs"),
@@ -369,7 +371,11 @@ BENCHMARKS = [
             "a backend gap is not evidence of surviving bounds checks. Row slices change "
             "the information available to the C compiler for alias analysis and "
             "vectorisation. Compare flat indexing and row-based implementations "
-            "separately; all perform the same stencil and include image generation."),
+            "separately; all perform the same stencil and include image generation. "
+            "The par for row puts the output rows on the runtime's thread pool and "
+            "marks the pixel loop simd for (spec 11.3); it is the one multi-threaded "
+            "row, and at this size the stencil is bound by memory bandwidth, so it "
+            "gains a few times rather than the core count."),
     ),
 ]
 

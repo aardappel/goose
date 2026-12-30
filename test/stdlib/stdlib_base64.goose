@@ -72,10 +72,42 @@ fn check_bytes(bytes: u8[:]) {
     if !base64::decode(back, text[3..]) || back[1..] != bytes || back[0] != 'x' {
         abort(str("round trip of ", bytes.len, " bytes"));
     }
+
+    // Convert the independent reference text to the unpadded URL alphabet.
+    while want.len > 0 && want[want.len - 1] == '=' { want.resize(want.len - 1); }
+    for &c in want {
+        if c == '+' { c = '-'; } else if c == '/' { c = '_'; }
+    }
+    text.resize(3);
+    base64::encode_url(text, bytes);
+    assert(text[..3] == "pre" && text[3..] == want);
+    back.resize(1);
+    assert(base64::decode_url(back, text[3..]));
+    assert(back[0] == 'x' && back[1..] == bytes);
     checks++;
 }
 
+fn url_cases() {
+    var out: u8[>..] = [];
+    let pair: u8[2] = [251, 255];
+    base64::encode_url(out, pair);
+    assert(out == "-_8");
+    assert(base64::decode_url(out, "-_8") && out[3..] == pair);
+
+    // No padding, whitespace, standard alphabet, length 1 mod 4, or
+    // nonzero unused bits. Bad groups and tails must undo all writes.
+    let bad = ["Z", "Zm9vY", "Zg=", "Zg==", "Zm8=", "Zm 9", "Zm9v\nA",
+               "+_8", "-/8", "+/8", "AA+/", "Zh", "Zm9", "Zm9vZh", "Zm9vZm9", "Zm9v***!"];
+    for text in bad {
+        out.clear();
+        out.append("keep");
+        assert(!base64::decode_url(out, text));
+        assert(out == "keep");
+    }
+}
+
 fn main() {
+    url_cases();
     // RFC 4648 §10.
     let vectors = ["", "f", "fo", "foo", "foob", "fooba", "foobar"];
     var line: u8[>..] = [];

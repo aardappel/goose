@@ -56,6 +56,23 @@ GOLDEN = [
     ("closures and match arms",
      "fn f() { xs.each(){x=>print(x)}; let n = match k {1=>2,-1 .. 4=>3,_=>3}; }\n",
      "fn f() { xs.each() { x => print(x) }; let n = match k { 1 => 2, -1..4 => 3, _ => 3 }; }\n"),
+    ("a requires clause on the declaration's line and on its own",
+     "fn f(a:i64)requires a>0&&a<9{a}\n"
+     "  fn g(a:i64)->i64\n      requires a>- 1\n  {\n  a\n}\n",
+     "fn f(a: i64) requires a > 0 && a < 9 { a }\n"
+     "fn g(a: i64) -> i64\n    requires a > -1\n{\n    a\n}\n"),
+    ("named results and an ensures clause",
+     "fn f(a:i64)->at:i64,ok:bool requires a>0 ensures at>=- 1&&at<a{return 0,true;}\n"
+     "  fn g(a:i64)->n:i64\n      requires a>0\n      ensures n>0\n  {\n  a\n}\n",
+     "fn f(a: i64) -> at: i64, ok: bool requires a > 0 ensures at >= -1 && at < a { return 0, true; }\n"
+     "fn g(a: i64) -> n: i64\n    requires a > 0\n    ensures n > 0\n{\n    a\n}\n"),
+    ("yield, an operator in a coroutine and a name outside one",
+     "coro fn c(n:i64)->i64 yield i64 resume E{let a=yield(n+1)as(A,B);yield[n,2][0];yield -n;"
+     "yield;(yield n)+1}\n"
+     "fn f(){yield (1);}\n",
+     "coro fn c(n: i64) -> i64 yield i64 resume E { let a = yield (n + 1) as (A, B); yield [n, 2][0]; yield -n; "
+     "yield; (yield n) + 1 }\n"
+     "fn f() { yield(1); }\n"),
     ("trailing commas added",
      "struct P {\n    x: i64,\n    y: i64\n}\n"
      "enum E {\n    A,\n    B { v: i64 }\n}\n"
@@ -197,6 +214,13 @@ def check_cli(exe, root):
     expect("leaves a formatted file and its time alone",
            code == 0 and int(f.stat().st_mtime) == old, f"exit {code}: {out}{err}")
 
+    sibling = write("collision.goose.format-tmp", "preserve me")
+    target = write("collision.goose", messy)
+    code, out, err = run(exe, [target])
+    expect("leaves an existing temporary file alone",
+           code == 0 and target.read_text() == tidy and sibling.exists() and
+           sibling.read_text() == "preserve me", f"exit {code}: {out}{err}")
+
     # --check lists what is not formatted and writes nothing.
     g = write("two.goose", messy)
     code, out, err = run(exe, ["--check", f, g])
@@ -220,6 +244,29 @@ def check_cli(exe, root):
     expect("formats a dot-directory it is given", code == 1 and len(out.decode().splitlines()) == 1,
            f"exit {code}: {out}{err}")
 
+    # Failure to enter a nested directory is a walk error, not success.
+    if os.name == "posix":
+        nested = write("walk_error/nested/formatted.goose", tidy).parent
+        walk = nested.parent
+        code, out, err = run(exe, ["--check", walk])
+        expect("walks a readable nested directory", code == 0 and not out and not err,
+               f"exit {code}: {out}{err}")
+        perms = stat.S_IMODE(nested.stat().st_mode)
+        nested.chmod(0)
+        try:
+            # Privileged processes may still be able to list the directory.
+            # Only run the negative check if access really is denied.
+            try:
+                with os.scandir(nested) as entries:
+                    next(entries, None)
+            except PermissionError:
+                code, out, err = run(exe, ["--check", walk])
+                expect("walk with an unreadable nested directory",
+                       code == 2 and not out and f"cannot read the directory {walk}" in err,
+                       f"exit {code}: {out}{err}")
+        finally:
+            nested.chmod(perms)
+
     # A file that does not parse is left as it is, its errors printed, and
     # the others are formatted; an error wins over --check's 1.
     bad = write("errs/bad.goose", "fn f( {\n")
@@ -238,6 +285,11 @@ def check_cli(exe, root):
     code, out, err = run(exe, [nul])
     expect("a file with a NUL byte", code == 2 and "NUL character" in err and
            nul.read_bytes() == b"fn f(){a;}\0\nfn g() {}\n", f"exit {code}: {out}{err}")
+
+    cr = write("bare_cr.goose", "fn f(){}\r\r\n")
+    code, out, err = run(exe, [cr])
+    expect("a bare CR before CRLF", code == 2 and "carriage return" in err and
+           cr.read_bytes() == b"fn f(){}\r\r\n", f"exit {code}: {out}{err}")
 
     # A read-only file is not replaced.
     ro = write("ro.goose", messy)
@@ -258,6 +310,26 @@ def check_cli(exe, root):
     code, out, err = run(exe, [], b"fn f( {\n")
     expect("standard input that does not parse", code == 2 and not out and "error" in err,
            f"exit {code}: {out}{err}")
+    # A read failure is not an empty source file.
+    if os.name == "posix":
+        with open(os.devnull, "wb") as unreadable:
+            r = subprocess.run([str(exe), "format", "-"], stdin=unreadable,
+                               capture_output=True, timeout=60)
+        expect("standard input read error",
+               r.returncode == 2 and not r.stdout and b"cannot read standard input" in r.stderr,
+               f"exit {r.returncode}: {r.stdout}{r.stderr}")
+
+    # Small writes may only fail when the stdio buffer is flushed. Check
+    # both formatted text and the paths printed by --check.
+    if Path("/dev/full").exists():
+        for args in (["-"], ["--check", "-"], ["--check", g]):
+            with open("/dev/full", "wb") as full:
+                r = subprocess.run([str(exe), "format", *args], input=messy.encode(),
+                                   stdout=full, stderr=subprocess.PIPE, timeout=60)
+            expect(f"standard output write error with {args}",
+                   r.returncode == 2 and b"cannot write standard output" in r.stderr,
+                   f"exit {r.returncode}: {r.stderr}")
+
     code, out, err = run(exe, ["-", f])
     expect("- with a file", code == 2, f"exit {code}: {out}{err}")
     code, out, err = run(exe, ["--nosuch"])

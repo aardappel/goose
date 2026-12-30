@@ -1,4 +1,4 @@
-// error: copying a value of type Node[>..<], which contains self-relative references
+// error: Node[] cannot be received as Node[>..<]
 struct Node { next: Node&<u32>? }
 
 fn main() {

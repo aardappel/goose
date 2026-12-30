@@ -1,247 +1,250 @@
-# Serialization of relative-reference structures: a verified loader
-
-> **Deprecated language features:** `reusable` and `reusable[]`. Use
-> [`slot_pool<T>`](../stdlib.md#slot_pool) for slots and
-> [`slice_pool<T>`](../stdlib.md#slice_pool) for contiguous runs.
-> Builtin behavior and historical examples below remain relevant to existing
-> code; removal is planned separately, after the remaining migration gaps.
+# Serialization: what is still open
 
 <details>
 <summary>Table of contents</summary>
 
-- [1. Serialization guarantees](#1-serialization-guarantees)
-- [2. Why loading requires validation](#2-why-loading-requires-validation)
-- [3. The image](#3-the-image)
-- [4. What must be verified](#4-what-must-be-verified)
-- [5. The builtins](#5-the-builtins)
-- [6. Generating the verifier per type](#6-generating-the-verifier-per-type)
-- [7. Open points](#7-open-points)
+- [What Goose has today](#what-goose-has-today)
+- [A verified view](#a-verified-view)
+- [Loading a file in place](#loading-a-file-in-place)
+- [Links into fields of elements](#links-into-fields-of-elements)
+- [Fixed and limited destinations](#fixed-and-limited-destinations)
+- [Structures through queues](#structures-through-queues)
+- [Several arrays that belong together](#several-arrays-that-belong-together)
+- [Limits of size and host](#limits-of-size-and-host)
+- [What was considered and not chosen](#what-was-considered-and-not-chosen)
 
 </details>
 
-*Implemented. This document describes the serialization guarantees, the
-loader's validation rules, and how the implementation preserves §9's safety
-guarantees.*
+A structure whose links are self-relative references is already its own file
+format: its bytes mean the same wherever they are, so saving is a write and
+loading is a read, with no pointers to fix. Goose has builtins for both, and
+the loading one verifies the bytes. This note is about what they do not do.
+The builtins are specified in [spec
+§12](../goose_spec.md#12-builtins-the-standard-library-and-what-v1-leaves-out),
+explained in the [reference](../reference.md#23-serialization), and their
+exact contract is in [implementation
+§6.9](../implementation.md#69-generated-walkers).
 
-## 1. Serialization guarantees
+## What Goose has today
 
-A structure whose links are all self-relative references (§3.9) is
-position-independent: a tree of `Node { v: i32, l: Node&<u32>?, r:
-Node&<u32>? }` in a `Node[>..]`, or a `Sexp..[>..]` pool, is a contiguous
-sequence of bytes whose links remain valid when the sequence is relocated.
-`bench/design.md` counts "Goose data is already its own serialized form"
-among the design's advantages. Saving writes the element region, loading
-reads it back, and no pointer fixup pass is needed because there are no
-pointers.
+| Builtin | Result |
+|---|---|
+| `to_bytes(a)`, `to_bytes(a, out)` | an image: the byte count as a varint, then the elements' bytes |
+| `bytes_of(a)` | the elements' bytes alone, as a read-only view |
+| `from_bytes<T[>..]>(bytes)` | a new array and `true`, or an empty one and `false` |
 
-Three builtins (§12) provide this. `samples/25_serialize.goose` is the
-worked example, and `test/storage/serialize.goose` holds the tests.
+`from_bytes` is the only operation in the language that makes references from
+data the program did not compute. An unchecked offset could name any address,
+which is the kind of error that Goose excludes everywhere else ([spec
+§9](../goose_spec.md#9-references-lifetimes-and-safety)). It therefore walks
+the image before it accepts it: every element is complete, every tag, boolean,
+length and varint is valid, every index type is within its array, and every
+link lands on the start of an element of the same image. Afterwards the array
+cannot be told from one that the program built. The verifier is generated for
+each element type.
 
-## 2. Why loading requires validation
+What this fixes for the future:
 
-If `from_bytes<T[>..]>(bytes)` reinterpreted the bytes without checking them,
-it would be the first operation in the language that can produce a reference
-the checker did not prove valid. A corrupted or malicious offset could be an
-address anywhere in memory, which would break the first priority of §9.1.
-Every other kind of unsafety that Goose allows is type-safe reuse (§9.4), and
-this one would not be. The loader must therefore validate the bytes before
-accepting them as a value, as a FlatBuffers verifier does.
+* **Verified means safe, not intact.** An image whose numbers were edited is a
+  well-formed structure with wrong numbers. A checksum is what detects that.
+* **Verified means verified completely**, before the program sees the first
+  element.
+* **An image says nothing about its type.** Both sides have to agree on it.
+* **Bytes behind a live structure are never writable.** `bytes_of` gives a
+  read-only view for that reason: a write through it could forge a link.
+* **Some types have no image**: those that hold plain references, slices,
+  pool-relative links or `linear` values. The frame of a coroutine can be
+  written and not loaded, since no check of its bytes could establish what its
+  body knows about them.
 
-What is verified is *safety*, not integrity. An image whose data bytes were
-edited still describes a well-formed structure, and it is accepted with the
-wrong numbers in it. A checksum, not the verifier, is what shows that the
-file is the one that was written. Nothing checks that the file came from
-*this* program either, since the type is not stored in the image. Recording
-the type is a container format's job, not the language's.
+## A verified view
 
-## 3. The image
+`from_bytes` copies the image into the result. A program that serves queries
+from a large image therefore holds the bytes twice until it drops the buffer,
+and pays for the copy and for touching new pages.
+[goose#221](https://github.com/aardappel/goose/issues/221) measures this for
+an index of source code symbols. With a 39 MB image, serving one query peaks
+at 116 MB of memory, against 44 MB for a Rust program that maps the file and
+validates it in place, and loading with a warm cache takes 134 ms against 5
+ms. The walk of the verifier runs at about 1 GB/s and is not the problem.
 
-```
-uleb128(payload byte count)  payload = the array's element region
-```
-
-The prefix lets a reader of a stream or a long file know how much to read
-before it has the whole image. It is the ULEB128 of §3.6, and `format_uleb`
-/ `parse_uleb` in `stdlib/std.goose` implement the same encoding for a
-program that wants to write or read the prefix itself. `from_bytes` requires
-the prefix to account for *exactly* the rest of the slice, so truncation and
-extension are both caught before the walk starts.
-
-The payload must be little-endian, as specified by the layouts in C.2 and
-supported by every compiler target. `to_bytes`, `bytes_of`, and `from_bytes`
-test the host and abort with `GS_E_ENDIAN` on a big-endian host. The test folds
-to a constant on every supported target. A big-endian port would need either to
-prove that an image never leaves the program or to emit byte-swapping variants.
-
-## 4. What must be verified
-
-For a candidate payload of `T[...]`:
-
-1. **Framing.** The payload parses as a sequence of `T` values. For fixed
-   `T`, the byte length is a multiple of `sizeof(T)`. For variable `T`, a
-   sequential walk of the elements (the same walk `print` and `==` use) ends
-   exactly at the payload's end, every varint terminates, every tag is in
-   range, and every nested length fits in what is left.
-2. **Element starts.** The walk yields the set of element start offsets, and
-   for variable-mode ADTs the tag at each start.
-3. **Links.** For every self-relative reference field at absolute offset `f`
-   with stored offset `o`: `o == 0` is null and legal only where the field is
-   optional; otherwise `f + o` is an element start. A reference typed at a
-   *variant* addresses that variant's payload, so for such a reference
-   `f + o − sizeof(tag)` must be an element start, and the tag there must be
-   that variant's tag. A reference whose pointee type is neither the element
-   type nor a variant of it, such as an `i64&<u16>` into a field of an
-   element, would need every valid address of that type to be enumerated.
-   v1 rejects such element types for `from_bytes`: the error is reported at
-   the call and names the type (see §7).
-4. **Excluded types.** Plain references and slices (they are addresses) and
-   `in pool` references (they mean an offset into a *named* global pool, not
-   into the image) are rejected for all three builtins. Resizable fields
-   cannot be array elements in the first place. A grow-shrink `from_bytes`
-   result whose elements hold relative references is rejected as well: the
-   verifier checks a link against the loaded image, but a shrink of the
-   result frees the element the link names while the array's own contents
-   still hold it, and the store rule that keeps references into a `T[>..<]`
-   out of storage (§5.2 of the spec) never runs, since the verified copy is
-   not a store. Load the same image as a `T[>..]` instead.
-
-What §3.9 already guarantees for a self-relative structure built by the
-program (both ends of a link in one root array) is exactly what step 3
-checks for a structure arriving from outside. A verified image is then
-indistinguishable from a constructed one, and the ordinary rules apply to it
-from then on. The result is rooted at its own variable, it can grow, and
-relative stores into it are checked like any other relative store.
-
-A `reusable` pool (§5.4) writes and loads like any other array. Its freelist
-is separate state that no image carries, so a loaded pool starts with an
-empty freelist and all slots live, consistent with §5.4.
-
-## 5. The builtins
+The proposal is a sibling that verifies and returns a view (not an existing
+builtin):
 
 ```goose
-fn to_bytes(a) -> u8[>..]                            // the image, as a fresh value
-fn to_bytes(a, out: u8[>..]&)                        // the image, appended to a builder
-fn bytes_of(a) -> u8[:]                              // the payload alone, as a view
-fn from_bytes<T[>..]>(bytes: u8[:]) -> T[>..], bool  // a verified copy, or [] and false
+fn view_bytes<T[>..]>(bytes: const u8[:]) -> const T[:], bool
 ```
 
-All three are safe for any array or slice whose element type contains no
-plain references, slices or `in pool` references (a static check). Per UFCS,
-they can be written either way: `a.to_bytes()` or `to_bytes(a[1..])`.
+It has the same framing and the same verifier, and copies nothing. The result
+is read-only and rooted at the root of `bytes`, so the existing rules keep it
+from outliving them. Goose's layouts are packed, so there is no alignment to
+fix. An index type in the elements can be checked against its global array as
+`from_bytes` does, because that array never shrinks.
 
-`to_bytes` copies. The two-argument form appends to a growable `u8` array
-that the caller owns (resizable or limited), so a message or file header can
-go in front of the image without a second copy. The one-argument form builds
-a fresh `u8[>..]` at its destination like any other result (§7.3).
+**The bytes have to be frozen, not only viewed read-only.** This is the part
+that needs a design. A `const u8[:]` promises that nothing writes *through
+it*. The array it views may still change:
 
-`bytes_of` copies nothing. It returns a `u8[:]` over the element region,
-rooted at the array exactly as a slice of the array would be. So §5.1 and
-§5.2 keep the array from shrinking under the view, and §9 keeps the view from
-outliving the array. The view is **never writable**, whatever the array's own
-provenance, because writing through it could create relative references that
-the checker had not validated. Its length is the value the framing prefix
-would hold. A save that writes its own header (`format_uleb`) and then the
-payload therefore produces a file that `from_bytes` reads back, without ever
-building an image in memory.
+```goose
+var a: u8[>..] = [1, 2, 3];
+let s: const u8[:] = a[..];
+a[0] = 9;
+print(s[0]);              // 9
+```
 
-`from_bytes` checks the prefix, runs the verifier over the payload, and then
-copies the payload into the result's element region. The count the verifier
-returns becomes the result's length. The result is a fresh array rooted at
-its own variable, exactly as if the program had pushed the elements itself,
-so it needs no new rule in §9. `from_bytes` builds any array kind whose
-contents are an element run plus a count: `T[>..]`, `T[>..<]`, and the `T[]`
-family, whose count goes into the destination's own length prefix. A fixed
-or limited array would also need the count to match a capacity that the
-image does not carry, so those are rejected. A `T[>..<]` whose elements
-hold relative references is rejected too: a shrink of the result frees what
-its own links still name (§4, excluded types).
+A write to `a` after the verification could turn a verified link into an
+arbitrary offset. So the condition is about the root: the bytes have to be in
+storage that nothing can write while the view lives. A variable of a `const`
+type is such storage: for `let image: const u8[>..] = load(path);`, both
+`image[0] = 9` and `image.push(1)` are errors today. Static data is another.
+The simple rule is that `view_bytes` takes only a slice whose root is known to
+be one of these. Whether that can be expressed without making such programs
+awkward to write is open. A less strict rule, that the root is not written
+*while a view is used*, would accept more programs, and the checker would have
+to treat every store to a `u8` array as it treats a shrink.
 
-The `bool` is the verifier's verdict; on failure the array is empty. It may be
-dropped (`var a = from_bytes<T>(b);`), when the caller accepts an empty
-array as the result of invalid input.
+A verified view is also what a mapped file would need, but the two are
+separate. Where mapped bytes live and who ends their lifetime is discussed in
+[owning_dynamic_data.md](owning_dynamic_data.md) (views of foreign bytes).
+Indices that point into another *view*, rather than into a global array, would
+be a further feature and are left out.
 
-Both are ordinary builtins with custom typechecking (like `default<T>()`);
-`from_bytes` needs its explicit type argument (§7.7).
+Tests would be those of `from_bytes`, plus every way to write to the bytes
+while a view lives: through the variable, a reference to it, a callee, a
+nested function and a second slice. The measure is the peak and resident
+memory and the load time of the program in goose#221.
 
-The pair round-trips: `from_bytes<T[>..]>(a.to_bytes())` is `a`, for every
-element type `from_bytes` accepts.
+## Loading a file in place
 
-## 6. Generating the verifier per type
+One of the two copies in memory is the buffer that the file is read into. An
+operation that reads an image straight into the storage of the result and
+verifies it there needs no buffer, and has no question of frozen bytes,
+because the result is an ordinary array of its own. The author of goose#221
+reports a local experiment with such a `from_file<T[>..]>(path, at)`: on the
+same image, the peak fell from 116 to 78 MiB and the load from 143 to 79 ms.
 
-The verifier is generated per element type, like the existing size and equality
-functions (`gs_size_T`, `EmitEqWalk`). Its signature is `gs_verify_T(const
-uint8_t *p, int64_t n, uint8_t *bm) -> int64_t`; it returns the element count or
-−1. `EmitVerifyWalk` in `codegen_types.h` generates it using a case for each
-type kind and the layout rules (`Layout`, C.2). The generated code recurses into
-struct fields and variant payloads, checking each relative-reference field. The
-implementation adds about 250 lines to codegen.
+If the verification fails, the bytes are already in the destination's storage,
+so the array's length may only be set after the check, and nothing may see the
+array before that. The open question is where the operation belongs: a builtin
+that opens files, or a builtin that verifies bytes already appended to the
+storage of the result, with the reading left to the library.
 
-* **Fixed elements.** Element starts are implicit, so a single walk does all
-  the checks: it range-checks tags, bounds limited-array lengths, and
-  validates a link with `0 <= f + o < n && (f + o) % sizeof(T) == 0`. No
-  scratch memory is needed, and `bm` is passed as null.
-* **Variable elements.** These need two walks of the same shape. The first
-  walk frames the payload and sets a bit per element start in `bm`, a bitmap
-  of one bit per payload byte on a scratch data stack. The second walk goes
-  over the payload again and looks up each link in the bitmap. The scratch is
-  `(n + 7) / 8` bytes on a statement-scoped stack, so it is released at the
-  end of the statement.
-* **Bounds.** Every read is bounded before it happens, and the varint decoders
-  are the bounded `gs_uleb_check` / `gs_zig_check` (runtime.h) rather than the
-  ordinary ones, which loop until a terminator the image may not contain.
-* **Element types with no relative references** skip the link pass. **Types
-  that need no checks** (fixed, with no tag to range-check, no limited-array
-  length to bound and no link) are skipped over as opaque bytes rather than
-  walked field by field.
-* Cost: verification takes one or two linear passes over the payload, with
-  no allocation for fixed elements and one bitmap for variable ones. It is
-  O(n) and branch-light, the same order as the copy that follows it, which
-  matches the FlatBuffers experience. `samples/25_serialize.goose` reports
-  the measured time for its own index on stderr.
+`read_file` itself already reads a large file directly into the array that it
+appends to, except for the first 64 KB.
 
-Limited arrays are a special case. Slots past the stored length were never
-written (§5.3), so the walk checks the links in the live slots only, and then
-moves the cursor past the whole capacity.
+## Links into fields of elements
 
-**The bitmap ceiling.** The bitmap uses one bit per payload byte, on one data
-stack, so the largest verifiable image of *variable* elements is eight times
-a stack's reservation. That is 16 GB at the default `GS_STACK_RESERVE` of
-2 GB, and the ceiling changes with that constant. A larger payload is rejected
-(`false`) rather than letting the bitmap grow into the guard region, which
-would abort. Fixed-element images have no such limit, since they need no
-scratch. The alternative, an array of element offsets with a binary search
-per link, has no ceiling. However, it costs 8 bytes per element instead of
-one bit per byte, which is worse for every element under 64 bytes, and it
-turns an O(1) test into an O(log n) one.
+A self-relative link may point into an element, such as an `i64&<u16>` at a
+field of a neighbor. `to_bytes` writes such a structure, and `from_bytes`
+refuses its type:
 
-## 7. Open points
+```text
+from_bytes<E[>..]> has no verifier: i64&<u16>? points at i64, not at an
+element of the array or one of its variants
+```
 
-* **References into payload fields** (`i64&<u16>` at a field of an element)
-  are rejected for `from_bytes`. Supporting them is not conceptually harder:
-  the framing pass would mark, per *pointee type*, every offset at which a
-  value of that type is stored, and the link pass would consult the bitmap
-  for the reference's own pointee type. This has three costs. The single
-  bitmap becomes one bitmap per distinct pointee type. The fixed-element fast
-  path (no scratch memory, and a modulo test for links) is lost as soon as
-  such a reference exists. And "the valid offsets" stop being a static
-  residue set as soon as a limited array's live length or an ADT's tag
-  determines them. The first version therefore rejects the element type at
-  the call and names it in the diagnostic.
-* **`from_bytes` into a fixed or limited array** would have to reject an
-  image whose count does not match a capacity that is not in the image. The
-  result would also be a fixed-size C value rather than a stack destination,
-  which is a different codegen path.
-* **Big-endian hosts** abort. Either option for fixing this (proving that the
-  bytes stay inside the program, or emitting byte-swapping variants keyed off
-  the element layout) is real work that no current target needs.
-* **Queues** already carry images: `qput(pool.to_bytes())` and
-  `from_bytes<T[>..]>(qget<u8[>..]>())` work today, since a `u8[>..]` is
-  flat. What is *not* wired up is `qput(pool)` on a non-flat type doing the
-  to_bytes/verify implicitly. That would be a convenience, not a new
-  capability (TODO 9).
-* **Element types whose values can occupy zero bytes** (a struct of nothing)
-  have no recoverable element count; their verifier accepts the empty payload
-  and nothing else.
-* **A container format** (magic, version, type identity, checksum) is
-  deliberately outside this design. The length prefix is the only piece of
-  metadata that is simple and useful enough to be part of the language.
+To support it, the first pass over the image would record, for each *pointee
+type*, every offset at which a value of that type is stored, and the check of
+a link would consult the record for its own pointee type. This has three
+costs. There would be one bitmap for each distinct pointee type, where one is
+enough today. Elements of a fixed size would lose their fast path, which needs
+no bitmap because an element start is a multiple of the size. And the valid
+offsets would no longer follow from the type alone, as soon as a limited
+array's length or an enum's tag decides which fields are present.
+
+Without it, a link to the element, with the field chosen by the code that
+follows it, is the way to write such a structure.
+
+## Fixed and limited destinations
+
+`from_bytes` builds the kinds of array whose contents are a run of elements
+and a count: `T[>..]`, `T[>..<]` and the `T[]` family.
+
+```text
+from_bytes builds a resizable or variable array (T[>..], T[>..<], T[]), not
+i64[3]
+```
+
+A fixed or limited array would have to reject an image whose count does not
+match, or does not fit, a capacity that the image does not record. Its result
+is also a fixed-size C value, and not something built on a data stack, which
+is a separate path in the code generator. Today a program loads a `T[]` and
+copies its elements after checking the length.
+
+A `T[>..<]` whose elements hold links is refused for another reason, which
+would not go away: a shrink of the result would free elements that its own
+links still name. Load it as a `T[>..]`.
+
+## Structures through queues
+
+A message in a queue, and an argument of a worker, has to be flat, which
+excludes a tree of self-relative links:
+
+```text
+queue elements must be flat (§11.2), not N[>..]
+```
+
+The image is flat, so a program sends that:
+
+```goose
+qput(tree.to_bytes());
+let received, ok = from_bytes<Node[>..]>(qget<u8[>..]>());
+```
+
+This verifies bytes that never left the program. Accepting the structure
+itself (item 9 of the spec's [Appendix
+B](../goose_spec.md#appendix-b-todo--open-items)) would be a convenience and
+save the walk. The queue would copy the elements as it copies those of any
+array, and the copy is sound where every link's target is part of what is
+copied. That is the question of
+[relative_references.md](relative_references.md) (copying whole regions), and
+the two should have one answer.
+
+## Several arrays that belong together
+
+An image is one array. A program state is usually several, and the pieces for
+that exist: `to_bytes(a, out)` appends one image after another to a buffer,
+and `format_uleb` and `parse_uleb` write and read the length in front of each,
+so that a reader can find where one ends. What is missing:
+
+* **Links between arrays.** A pool-relative link is measured from a global
+  array, and its type has no image. Checking it like an index type is
+  discussed in [relative_references.md](relative_references.md) (images of
+  pool-relative structures).
+* **Owners.** A root struct has no image, only its fields do. A pool's image
+  holds its items and not its freelist, so a loaded pool has every slot in
+  use. [root_structs.md](root_structs.md) (snapshots of owners) covers what a
+  library can do about it, and what only the compiler can.
+
+A **container format**, with a magic number, a version, the identity of the
+type and a checksum, is deliberately not part of the language. The length
+prefix is the one piece of metadata that every use needs.
+
+## Limits of size and host
+
+* **The bitmap's ceiling.** For elements of variable size, the verifier marks
+  the start of each element in a bitmap of one bit per byte of the image, on
+  one scratch data stack. The largest image it accepts is therefore eight
+  times a stack's reservation, 16 GB by default. A larger one is refused with
+  `false`. Images of fixed-size elements have no such limit. An array of
+  offsets, searched for each link, would remove the ceiling. It takes 8 bytes
+  for each element, which is more than the bitmap for elements under 64 bytes,
+  and makes each check O(log n). `goose --stack-reserve` raises the ceiling.
+* **Big-endian hosts.** An image is little-endian by definition, and the
+  builtins abort on a host that is not. No supported target is big-endian. A
+  port would have to convert each value on the way in and out, with code
+  generated from the element's layout, or prove that an image never leaves the
+  program.
+
+## What was considered and not chosen
+
+* **Loading without a check** would have made `from_bytes` the one operation
+  that can produce a wild reference. FlatBuffers has the same need, and
+  verifies its buffers for the same reason.
+* **Verifying a part at a time**, each segment on first use, was suggested in
+  goose#221 for very large images, where it lowered the peak memory of a
+  selective query further. An array would then no longer be verified because
+  it exists. A program gets the same effect by saving each segment as an image
+  of its own and loading it when it is first needed.
+* **Recording the type in the image** was left to container formats, as
+  described above.

@@ -33,19 +33,16 @@
 
 </details>
 
-This is the reference for the Goose language: every feature, topic by topic,
-with examples. It sits between the two other descriptions of the language.
-The [tutorial](tutorial.md) teaches by example and spends its time on what
-is different about Goose; the [specification](goose_spec.md) states the
-exact rules in the language an implementor needs. This document is for the
-programmer who has read the tutorial and wants a description of the whole
-language. It is as complete as the specification, but easier to read, and
-it has an example program for every rule.
+This is the reference for the Goose language, organized by topic with examples.
+The [tutorial](tutorial.md) introduces Goose by example, and the
+[specification](goose_spec.md) gives the formal rules for compiler
+implementors. Read this document after the tutorial when you want complete
+coverage of the language with a compiling example for every rule.
 
-Each section has a pointer of the form "spec §3.3", at its end or within
-it, to the specification section that has the final say on the topic.
-Features unique to Goose get the most space. Features that work as they do
-in C or Rust, such as `if` and `while`, get a paragraph.
+Each section links to the corresponding specification section (for example,
+"spec §3.3") for the formal rules. Features unique to Goose get the most
+detail; standard C/Rust constructs like `if` and `while` are summarized
+briefly.
 
 Every example in this document compiles with the current compiler, and
 `scripts/check_doc_examples.py` checks that they still do. A complete
@@ -76,8 +73,8 @@ without a line feed after it is an error.
 **Identifiers** are `[A-Za-z_][A-Za-z0-9_]*`. The keywords are listed in
 [Appendix A](#appendix-a-keywords-and-operators). A few words are keywords
 only in one position and names everywhere else: `from` after a `return`
-value, `upto` after an unsigned type in a type, `inline` and `checkfree`
-before `fn`, `deprecated` before the other function qualifiers, `fields`,
+value, `upto` after an unsigned type in a type, `requires` and `ensures`
+after a function's results, `inline`, `checkfree` and `abortfree` before `fn`, `deprecated` before the other function qualifiers, `fields`,
 `variants` and `types` in a `const for` header, `has_default`, `same` and
 `holds_linear` in a `const if` or `const assert` condition, and `assert` after
 `const`. `in` is a keyword throughout.
@@ -87,9 +84,9 @@ unsigned 64-bit range is accepted: a value above `i64.max` is a `u64`
 constant. A character literal `'a'` is an integer constant holding the
 byte's value, and it accepts the same escapes as a string literal.
 Underscores (`_`) may appear as digit separators for readability. A separator
-must sit between two digits of the same digit run (`1_000_000`, `0xFF_AA`);
+must appear between two digits of the same digit run (`1_000_000`, `0xFF_AA`);
 `1__0`, `1_`, and `0x_1` are errors. The separators are not part of the
-value, and `goose format` keeps them as written.
+value, and `goose format` preserves them as written.
 
 **Float literals** have a `.`, an exponent, or both: `1.5`, `2.5e-3`, `1e9`.
 A `.` begins a fraction only when a digit follows it, so `1..2` is a range
@@ -105,9 +102,8 @@ the fraction, and the exponent, including a hex float's binary exponent
 
 **Raw strings** are `"""…"""`. They have no escapes, and the next `"""`
 ends the text. On one line, the text is everything between the delimiters,
-including backslashes and quotes. A multi-line raw string starts with its
-opening `"""` at the end of a line and ends with the closing `"""` on a
-line of its own. The closing delimiter's indentation is removed from every
+including backslashes and quotes. A multi-line raw string starts with its opening `"""` at the end of a line and
+ends with the closing `"""` on its own line. The closing delimiter's indentation is removed from every
 line, so the text can be indented to match the surrounding code. The line
 breaks just after the opening and just before the closing delimiter are not
 part of the text; an empty line before the closing delimiter adds a final
@@ -218,8 +214,27 @@ fn main() {
 
 Every local must be initialized before it is read, on every path. Fixed
 arrays must be fully initialized; the fill literal `[v; n]` makes this easy
-for a large array. An inner scope may redeclare a name, which shadows the
-outer one. Spec §4.4.
+for a large array. A `var` array of plain numbers may also be filled element
+by element, at constant indices or in a `for` over a constant range. It counts
+as assigned once every element is written, and until then only the elements
+written on every path may be read:
+
+```goose
+fn powers() -> i64[8] {
+    var p: i64[8];
+    p[0] = 1;
+    for i in 1..8 { p[i] = p[i - 1] * 2; }
+    return p;
+}
+
+fn main() { print(powers()); }
+```
+
+```
+[1, 2, 4, 8, 16, 32, 64, 128]
+```
+
+An inner scope may redeclare a name, which shadows the outer one. Spec §4.4.
 
 ### Globals
 
@@ -235,9 +250,9 @@ given its value.
 ### Named constants
 
 A `let` or `const` global with no written type and a constant initializer
-is a **named constant**. An integer named constant can be used exactly as
-its literal could: it adapts to any integer type its value fits, serves as
-an array size or a fill count, and names a value in a `match` arm.
+is a **named constant**. An integer named constant works anywhere an integer
+literal does: it adapts to any integer type that can represent its value,
+works as an array size or fill count, and can be used in a `match` arm.
 
 ```goose
 let SIZE = 16;
@@ -256,7 +271,7 @@ fn main() {
 ```
 
 A global *with* a written type (`let SIZE: i64 = 16;`), a local `let`, and
-any `var` are ordinary values of their type and do not adapt to other
+any `var` are regular values of their type and do not adapt to other
 types. Spec §3.1, §11.1.
 
 ### Type aliases
@@ -321,11 +336,11 @@ particular width.
 
 **Arithmetic happens at the operands' own width.** `u8 + u8` is an 8-bit
 add, `i32 * i32` a 32-bit multiply. There is no promotion to `int`: the
-declared types decide the operation.
+declared types determine the operation.
 
-**A literal has no type of its own.** It adapts to any integer type whose
-range holds it, and is an `i64` where nothing constrains it. `let x: u8 =
-255;` is fine and `let x: u8 = 256;` is a compile error.
+**A literal has no fixed type.** It adapts to any integer type whose range can
+hold it, and defaults to `i64` when unconstrained. `let x: u8 = 255;` is fine
+and `let x: u8 = 256;` is a compile error.
 
 ```goose
 let byte: u8 = 255;
@@ -345,9 +360,9 @@ type, which is also the result's type. The rules, in order:
    type, the wider type is used: `u8 + i64` is an `i64` add.
 4. An integer meeting a float converts to the float's type: `i32 * f32` is
    an `f32` multiply.
-5. Anything else is a compile error asking for a cast: same-width signed
-   and unsigned (`u32 + i32`), or `u64` with anything signed. Nothing is
-   silently promoted to 64 bits.
+5. Anything else is a compile error and requires an explicit cast: same-width
+   signed and unsigned (`u32 + i32`), or `u64` with anything signed. Nothing
+   is silently promoted to 64 bits.
 
 ```goose
 let a: u32 = 7;
@@ -505,12 +520,12 @@ let u = neg as! u32;          // 4294967295
 print(n, " ", i, " ", back, " ", u);
 ```
 
-A cast that changes nothing is a **warning**, so the compiler points out
-casts that the rules above make unnecessary: `b as i64` of a `u8` stored in
-an `i64` says ``redundant `as i64`: a u8 converts to i64 implicitly here``.
-A cast that decides something gives no warning, whether it decides a type
-that nothing else gives (`let k = 5 as u32;`), the width of an operation
-(`(a as i64) * b` with `i32` operands), or how a float is rounded.
+A cast that changes nothing produces a **warning**, flagging casts that the
+rules above make unnecessary: `b as i64` of a `u8` stored in an `i64` warns
+``redundant `as i64`: a u8 converts to i64 implicitly here``. A cast that
+actually determines an unconstrained type (`let k = 5 as u32;`), the width of
+an operation (`(a as i64) * b` with `i32` operands), or float rounding gives
+no warning.
 
 **Comparing `u64` with signed values.** `u64` is the only unsigned type
 with no signed type to widen into. A comparison between a `u64` and a signed
@@ -588,7 +603,7 @@ complete precedence table is in
 
 ## 4. Where values live
 
-This section is short, but everything after it rests on it.
+The rest of the language builds on the size classes and data-stack model below.
 
 ### Size classes
 
@@ -607,7 +622,7 @@ Every type is in one of four **size classes**:
   It has no contiguous value layout and is owned only by a local or global
   declaration. See [Root structs](#root-structs).
 
-An ordinary compound type's class is the largest of its parts' classes. A root
+A regular compound type's class is the largest of its parts' classes. A root
 struct always retains its class, even with only fixed fields. A type is
 **flat** when it holds no reference, slice or relative reference at any
 depth and is not a root struct; only flat values may cross between threads
@@ -625,19 +640,18 @@ reference counting or destructor.
 Fixed-size values live on the native stack or in registers. Every variable
 or resizable value lives on a data stack and is owned by the variable that
 declares it (a local, a global, a by-value parameter, or a field or
-element of one of those). Two rules make this work:
+element of one of those):
 
 1. Values are pushed in lifetime order and freed all at once when the
-   owning scope ends. Freeing them is a single store: the stack's top is
-   set back to where it was.
-2. At most one resizable value is live per stack, and it is the topmost
-   thing on that stack for its whole life. So growth is a pointer bump
-   with no capacity check, and nothing ever moves.
+   owning scope ends. Freeing them is a single store that resets the stack
+   top.
+2. At most one resizable value is live per stack, and it stays on top of
+   that stack for its whole life. Growth is a pointer bump with no capacity
+   check, and nothing ever moves.
 
 Three growable arrays alive at once get three stacks; a stack is reused
-as soon as a scope frees it. The compiler proves all of this statically,
-and there is no syntax for a stack anywhere in the language. Spec §1.2,
-§1.3, §10.3.
+as soon as a scope frees it. The compiler proves this statically, and there
+is no syntax for a stack anywhere in the language. Spec §1.2, §1.3, §10.3.
 
 ```goose
 fn main() {
@@ -675,9 +689,9 @@ fn main() {
 1000000 items, first is Item { 1, 99.5 }
 ```
 
-A `std::vector` or a `Vec` reallocates and cannot promise this. This is
-why Goose code holds typed references where other languages hold integer
-indices into an arena.
+`std::vector` and `Vec` reallocate and cannot guarantee this, so Goose code
+can use typed references where other languages use integer indices into an
+arena.
 
 ### Copies are visible
 
@@ -729,10 +743,9 @@ element. Spec §4.3, §7.3.
 
 ## 5. The array family
 
-There is no single array type. Instead there is a family of array types
-that differ only in what can happen to their size. All of them are
-represented as `[metadata][elements…]`, inline and packed, never as a
-pointer to a separate block.
+Goose has a family of array types that differ only in how their size can
+change. Each is stored packed as `[metadata][elements…]`, inline rather than
+behind a pointer to a separate block.
 
 | Type | Class | What it is | Stored metadata |
 |---|---|---|---|
@@ -772,18 +785,16 @@ fn main() {
 ### Which one to use
 
 * **`T[>..]`** is the default: arenas, pools, string builders, tree
-  storage, scratch that is refilled between phases. "Grow-only" names the
-  guarantee that references into it stay valid, not the operations it
-  supports; it can still `pop` and `clear` at points where the compiler
-  can tell that nothing points into it
+  storage, scratch that is refilled between phases. "Grow-only" refers to the
+  guarantee that references stay valid; you can still call `pop` and `clear`
+  where the compiler can prove nothing points into the array
   ([section 13](#13-growing-shrinking-and-assigning-whole-arrays)).
 * **`T[>..<]`** for a stack, a queue or a heap. References into it may live
   in variables only, never in storage, so the compiler can check them at
   each shrink.
-* **`T[..k]`** and **`T[..]`** when the array must sit inline inside
-  something else: a 16-byte name inside a struct, a small list inside an
-  array element. `T[..k]` is fixed-size, so a struct holding one is still
-  fixed-size.
+* **`T[..k]`** and **`T[..]`** when the array must live inline inside another
+  value: a 16-byte name inside a struct, a small list inside an array element.
+  `T[..k]` is fixed-size, so a struct containing one is still fixed-size.
 * **`T[]`** and **`T[varint]`** for finished data: a string in a record, a
   node in a pool, anything built once and then read.
 * **`T[k]`** for a fixed shape: a 4x4 matrix, a 256-entry table.
@@ -797,10 +808,11 @@ can.
 The `k` of `T[k]` and `T[..k]`, and the count of a fill literal `[v; n]`,
 is a constant expression: literals, named constants, arithmetic on them,
 and the `.len` of a global whose length is fixed by its declaration (`const
-names = ["a", "bc"]; var counts: i64[names.len];`). A type parameter is a
-type, never a size: `fn f<N>(a: i64[N])` is an error, since there are no
-size parameters. A local that hides a global's name is not a constant
-either. Spec §3.3.
+names = ["a", "bc"]; var counts: i64[names.len];`). An integer generic
+parameter names a compile-time `i64` value: `fn f<i64 N>(a: u8[..N]&)`
+infers `N` from the static capacity of `a`. A plain `<N>` is a type
+parameter, not a size: `fn f<N>(a: i64[N])` is an error. A local that hides
+a global's name is not a constant either. Spec §3.3.
 
 ### Element restrictions
 
@@ -849,15 +861,15 @@ time. Spec §3.3.
   computing its offset, which is fine while iterating and costly for
   random access.
 * **Resizable** values go in locals and globals, by-value parameters,
-  results, and the **last field** of an ordinary struct, which makes the struct
+  results, and the **last field** of a regular struct, which makes the struct
   resizable too. A root struct can own several, in any field position. Never
   an array element.
 * **Root** owners go only in local/global declarations. A root cannot be
   owned inside another struct, an array or slice (even a fixed-size array),
   or an enum payload, or passed or returned by value. References to roots
-  follow the ordinary reference rules.
+  follow the standard reference rules.
 * **Zero-size** values (`T[0]`, `T[..0]`, a variant with no fields) exist
-  only as values of their own, never as a field or an element.
+  only as standalone values, never as a field or an element.
 
 No type contains itself by value, directly or through other types. It may
 refer to itself through a reference or a slice, which are fixed-size
@@ -872,8 +884,8 @@ is fine. Spec §3.4.
   evaluated once.
 * `[..cap]`: an empty `T[..]` with the given run-time capacity.
 * A literal with no destination type is a `T[k]` (or a `T[]` when its
-  elements are not fixed-size), and its elements decide `T`: `[1, 2, 3]`
-  on its own is an `i64[3]`. A literal of constants adapts to a parameter
+  elements are not fixed-size), and its elements determine `T`: a bare
+  `[1, 2, 3]` has type `i64[3]`. A literal of constants adapts to a parameter
   of the shape it fits: `take([0, 0, 0, 7])` passes a `u8[4]` to
   `fn take(c: u8[4])`.
 * `var out = [];` with nothing else makes `out` a grow-only `T[>..]` whose
@@ -919,6 +931,8 @@ read the same way.
 | `.index_of(r, msg?) -> i64` | arrays of fixed-size elements | the index of the element `r` refers to; with a message, checked when provenance does not prove it |
 | `.range_index(s, msg?) -> i64` | the same | the start of a wholly contained slice; checked when provenance does not prove it |
 | `.check_length(n, msg?) -> i64` | grow-only, grow-shrink, fixed-size elements | validates a count against the data-stack reservation; returns it without changing the array |
+| `.chunk(k, n) -> T[:]` | every array kind and slices, fixed-size elements | the `k`-th of `n` contiguous runs covering the array, as a slice |
+| `.chunk_at(bounds, k) -> T[:]` | the same | the run `bounds[k]..bounds[k + 1]` of a non-decreasing `i64` bounds array, as a slice |
 
 Growth always supplies element values: there is no operation that exposes
 an uninitialized slot. Exceeding a limited array's capacity aborts; so does
@@ -934,6 +948,21 @@ allocates storage nor promises that an append fits the array's remaining space.
 Both checks apply in every build. A string literal as a last argument,
 `a.range_index(s, "msg")`, is the message a failed check aborts with instead
 of the runtime's own; the standard library's pools word theirs this way.
+`a.chunk(k, n)` cuts the array into `n` runs whose lengths differ by at
+most one, the longer ones first, and returns the `k`-th as a slice of the
+array, writable where the array is; `k` outside `0..n` aborts. Runs of
+distinct `k` never overlap and together cover the array, which is what makes
+them the unit of work of a `par for` ([section 22](#22-threads)). `a.chunk_at(bounds, k)`
+takes the partition from an `i64` array instead, as
+`a[bounds[k]..bounds[k + 1]]`. The whole bounds array must be non-decreasing
+with entries between zero and `a.len` inclusive, so distinct runs never
+overlap. Each call checks `k` and normally scans the entire partition.
+For a captured `a` and the loop index `k`, a nonempty `par for`, `simd for`
+or `par simd for` can scan the partition once at entry when `bounds` is
+a captured name or a simple struct field. Bad bounds can then abort even
+if a guard skips every call. Outside a marked loop, both methods are
+ordinary slicing. `for k in n { let part = a.chunk(k, n); ... }`
+walks an array in `n` pieces.
 `dst.move_from(src)` requires equal lengths and aborts before writing if they
 differ. It copies the original source values even when the slices overlap;
 the source is not cleared. Both operands are evaluated once, left to right.
@@ -975,12 +1004,12 @@ their slices would have the same type: a `u8[>..]` against a string literal, a
 
 ## 6. Strings and text
 
-There is no string type. A string is any array-family type with `u8`
-elements, and which one you pick says what you want:
+Strings are `u8` arrays, and the array kind determines how the string is
+stored:
 
 * `u8[>..]`: a **builder**. Appending is a pointer bump.
-* `u8[]` and `u8[varint]`: a **finished string**, stored inline in whatever
-  holds it.
+* `u8[]` and `u8[varint]`: a **finished string**, stored inline inside its
+  parent.
 * `u8[..16]`: a **small string** inside a struct, with no indirection.
 * `u8[:]`: a **view** of bytes that live elsewhere. A string literal is one
   of these, specifically a `const u8[:]`, since literals are read-only
@@ -1006,14 +1035,14 @@ hello, world! 42 [16 bytes] fixed hello
 ```
 
 A string literal is stored only in a slot declared `const`, since it is
-read-only; copying it into any `u8` array (`let t: u8[] = "fixed";`) gives
-a writable value of its own. `u8[..16]` and the other limited arrays are
+read-only; copying it into any `u8` array (`let t: u8[] = "fixed";`) creates
+a writable copy. `u8[..16]` and the other limited arrays are
 builders too, up to their capacity: `format(p.name, "linus")`.
 
 ### Rendering text
 
-Three builtins turn values into text, and each takes any number of
-arguments of any type, inserting nothing between them:
+These builtins turn values into text, each taking any number of arguments of
+any type without inserting separators:
 
 * `print(a, b, …)` writes the text and a newline to standard output, as a
   single write, so lines from different threads never interleave.
@@ -1037,9 +1066,8 @@ an argument of any of the three builtins, so a type defines its text form
 in one place. A generic type renders through a generic overload such as
 `fn format<T>(out: u8[>..]&, b: Box<T>)`, unless a non-generic one for
 its instance exists; an overload on a bare type variable is not used for
-rendering. The overload is looked up in the namespace `T` is declared
-in, then globally, so the type decides how it is printed, not the code
-that prints it. A `T` that is not fixed-size is never copied implicitly,
+rendering. The overload is looked up in the namespace `T` is declared in, then globally,
+so the type's definition controls how it prints rather than the call site. A `T` that is not fixed-size is never copied implicitly,
 so its overload takes it by reference.
 
 ```goose
@@ -1161,9 +1189,8 @@ is checked against the argument it is given. A function that only reads
 through a slice parameter documents that by declaring the parameter
 `const T[:]`. Spec §3.10, §9.5.
 
-Because a slice never copies, it is the natural key for a table. The
-library's dictionary keyed by `const u8[:]` stores views into text the
-program already holds:
+Because slices do not copy data, they work well as table keys. A dictionary
+keyed by `const u8[:]` stores views into existing text:
 
 ```goose
 import dictionary;
@@ -1351,7 +1378,7 @@ Spec §3.2, §4.4.
 
 ### Variable-size fields and `varint`
 
-A struct may hold variable-size parts, and they sit inline, in declaration
+A struct may contain variable-size fields, stored inline in declaration
 order. `varint` is a LEB128 integer field that takes as many bytes as its
 value needs (one byte up to 63, two up to 8191, and so on; small negatives
 are as short as small positives). A struct with a `varint` or a `u8[]`
@@ -1381,9 +1408,9 @@ fn main() {
 alice owes 4498 cents over 2 items, 29 bytes in all
 ```
 
-That order is 29 bytes with no pointer in it. The downside is that `book`
-is sequential: iterate it, or keep an index beside it. A variable-class field
-or element is frozen once built: to change one, rebuild its container.
+That order is 29 bytes with no pointers. Because elements have variable size,
+`book` is sequential: iterate it, or keep an index beside it. A variable-class
+field or element is frozen once built: to change one, rebuild its container.
 Spec §3.4, §3.6.
 
 ### A resizable tail
@@ -1524,32 +1551,31 @@ enum Shape { Circle { r: f64 }, Rect { w: f64, h: f64 }, Dot }
 
 An enum is a tag followed by the payload of one of its variants. It is the
 only form of dynamic polymorphism in the language; there is no
-inheritance, no traits and no vtables. A variant's payload is declared like
-a struct's fields, with the same defaults and `..` rules, and a variant
-with no payload is a plain constant. An enum whose variants all have no
-payload is a C-like enum, one byte. A variant literal is
+inheritance, no traits and no vtables. A variant's payload is declared like a struct's fields, with the same defaults
+and `..` rules, and a variant with no payload is a bare constant. An enum whose
+variants all have no payload is a C-like enum, one byte. A variant literal is
 `Shape.Circle { r: 1.0 }`, or `Shape.Dot` for a variant with no payload.
 Those of a generic enum, such as `enum Opt<T> { None, Some { v: T } }`, give
 its type arguments: `Opt<i64>.Some { v: 1 }`, `Opt<i64>.None`.
 
 ### Two modes
 
-Every enum type can be stored two ways, chosen at the point of use by the
-type written there:
+Every enum can be stored in fixed mode or variable mode, chosen at the point of
+use:
 
 **Fixed mode** (`Shape`) is the layout of a Rust `enum` or a C++ `variant`:
 a tag plus room for the largest payload, so every `Shape` is 17 bytes,
 including `Dot`. It is fixed-size, so an array of them is indexable, and a
-value may be overwritten in place with a different variant. In exchange,
-nothing may point *into* its payload: `match` binds the payload by value
-only. It is usable only when every payload is fixed-size.
+value may be overwritten in place with a different variant. However, nothing
+may point *into* its payload: `match` binds the payload by value only. Fixed
+mode requires every payload to be fixed-size.
 
 **Variable mode** (`Shape..`, with the trailing dots) gives each value
-exactly its variant's size: 1 byte for a `Dot`, 9 for a `Circle`, 17 for a
+the exact size of its variant: 1 byte for a `Dot`, 9 for a `Circle`, 17 for a
 `Rect`. An array of them is sequential, and a value can never change
-variant, since its neighbours are packed right behind it. In exchange you
-may take references into a payload and edit it in place. A variant with a
-variable-size payload (a string, say) can only ever be used in this mode.
+variant, since its neighbours are packed right behind it. You can, however,
+take references into a payload and edit it in place. A variant with a
+variable-size payload (a string, say) can only be used in this mode.
 
 ```goose
 enum Shape { Circle { r: f64 }, Rect { w: f64, h: f64 }, Dot }
@@ -1691,13 +1717,13 @@ fn main() {
 9.14159 12.56636
 ```
 
-Variant types (`Shape.Circle`) are ordinary types: they can be the type of
+Variant types (`Shape.Circle`) are regular types: they can be the type of
 a value, a parameter, a field, or a reference `Shape.Circle&`. An overload
 taking `Shape.Rect&` binds the payload by reference and needs a
 variable-mode scrutinee, as a `&`-binder does. Dispatch is on one
 parameter position; the other arguments are passed through, and every
 argument is evaluated once before the tag selects the case. Tag dispatch is
-tried only when no ordinary overload matches the call. Spec §8.2.
+tried only when no regular overload matches the call. Spec §8.2.
 
 ### Enums with references
 
@@ -1747,8 +1773,8 @@ targets), passing to a by-value parameter, `print(r)`. There is no
 dereference operator and no `->`. A write through a reference, `r = v` or
 `r += v`, writes the target.
 
-Since the reference itself is invisible in ordinary expressions, there is
-a separate syntax for "the reference, not the target":
+Since references are invisible in normal expressions, there is a separate
+syntax for referring to the reference itself rather than its target:
 
 * `let r .= e;` and `var r .= e;` declare `r` as a reference to `e`,
   whatever `e` is: a variable, a field, an element, or a call that returns
@@ -1835,9 +1861,8 @@ a non-fixed lvalue or an explicit `&x`, and a copy where it returns a
 reference to a fixed-size value. To bind a reference-returning call to a
 fixed-size element, use `.=` or annotate: `let e .= pool.push(v);`.
 
-A `let` reference variable cannot be rebound, but that says nothing about
-the target, which is as writable as it was: `let r .= xs[i]; r = 5;` writes
-the element.
+A `let` reference variable cannot be rebound, but the target remains as
+writable as before: `let r .= xs[i]; r = 5;` writes the element.
 
 ### Optionals
 
@@ -1909,12 +1934,12 @@ slot currently holds.
 
 ## 11. Relative references
 
-A `T&` is eight bytes, and an address means nothing outside the process
-that made it. A **relative reference** is the same link stored as a narrow
-offset: `T&<u8>`, `T&<u16>`, `T&<u32>`, `T&<u64>` or `T&<varint>`. Loading
-one yields an ordinary `T&` and storing one re-encodes it; otherwise it is
-used like any other reference. There are two forms, differing in what the
-offset is measured from:
+A `T&` is eight bytes, and an address is only valid in the process that
+created it. A **relative reference** stores the same link as a narrow offset:
+`T&<u8>`, `T&<u16>`, `T&<u32>`, `T&<u64>` or `T&<varint>`. Loading one yields
+a `T&` and storing one re-encodes it; otherwise it is used like any other
+reference. Relative references measure their offset either from the field
+itself or from a named global pool:
 
 * **Self-relative**, the default, `T&<u32>`: the offset from the field
   itself to the target, which must live in the same enclosing array. The
@@ -1982,9 +2007,8 @@ variable, as a by-value argument or match binder, as an element copy, or
 by `copy(x)`. Such values are constructed in place (a literal pushed into
 the array), bound by reference (`let n .= f();` rather than `let n =
 f();`, as the error suggests), matched with `&`-binders, and taken by
-reference in case functions and `format` overloads. A value whose links
-are all `in pool` copies like any other, since its offsets do not depend
-on where it sits. The only copy that is always allowed is of a default
+reference in case functions and `format` overloads. A value whose links are all `in pool` copies like any other, since its offsets
+do not depend on its location. The only copy that is always allowed is of a default
 value: a literal's `..` sets a relative field to null. Spec §3.9.
 
 A function or trailing block can return a fresh value with relative links.
@@ -2022,8 +2046,8 @@ the pool is part of the type's
 identity. The stored value is the offset from the pool's base plus one,
 so 0 is null in the optional form and a `u32` link spans a pool of 4 GB.
 A load is rooted at `pool`, exactly, wherever the link was read from. This
-lets a container of links stay usable where a container of plain
-references would be ambiguous.
+lets a container of links stay usable where a container of regular references
+would be ambiguous.
 
 A non-optional relative reference has no null, so a value whose links
 should point at itself could not be built: there is nothing yet to point
@@ -2137,15 +2161,15 @@ fn main() {
 
 `push` returns a reference to the element it built. When that reference
 is stored into `mark_at`, it becomes the mark's offset from the base of
-`marks`. The array an `in` offset is measured from must be a global; a
-local array can be indexed the same way with an array of plain references,
-`(Mark..&)[>..]`, at eight bytes per entry.
+`marks`. The array an `in` offset is measured from must be a global; a local array can
+be indexed the same way with an array of regular references, `(Mark..&)[>..]`,
+at eight bytes per entry.
 
 ---
 
 ## 12. Lifetimes: roots, stores and writability
 
-This is the whole of Goose's "borrow checker":
+Goose's lifetime checking comes down to one rule:
 
 > A reference or slice must not outlive the variable that owns its target,
 > and must never observe its target at a wrong type.
@@ -2197,8 +2221,7 @@ without any syntax for them. Spec §9.2.
   it. The checker records every such store, so it also catches a shrink or
   a scope exit that would strand a reference inside a holder.
 
-A lifetime error names both ends: the reference's root and its
-destination.
+A lifetime error reports both the reference's root and its destination.
 
 ```goose
 fn longest(a: u8[:], b: u8[:]) -> u8[:] { if a.len >= b.len { a } else { b } }
@@ -2233,18 +2256,18 @@ fn main() {
 
 ### Writability
 
-Everything is writable unless its type says otherwise. `const T` is a
-value whose contents cannot be written: a `const i64[3]` cannot have an
-element assigned, and `const T&` and `const T[:]` are a reference and a
-slice through which the target cannot be written, grown or shrunk.
-Writability is *inferred* per instantiation, like roots:
+Everything is writable unless marked `const`. `const T` is a value whose
+contents cannot be written: a `const i64[3]` cannot have an element assigned,
+and `const T&` and `const T[:]` are a reference and a slice through which the
+target cannot be written, grown or shrunk. Writability is *inferred* per
+instantiation, like roots:
 
 * **Read-only**: a string literal; `&x` or `x[..]` of a `const` value, of
   a field of one, or of a by-value `for` or `match` binding; a view into a
   temporary; a `bytes_of` view; whatever is read out of a slot declared
   `const`.
 * **Writable**: everything else, including `&x` and `x[..]` of a `var` or
-  a plain `let`.
+  a regular `let`.
 * **Parameters and results are generic over constness.** A parameter
   declared `u8[:]` takes a writable or a read-only argument, and the body
   is checked with what it is given: a write through a parameter given a
@@ -2252,14 +2275,14 @@ Writability is *inferred* per instantiation, like roots:
   parameter declared `const u8[:]` is read-only whatever it is given, which
   is how a function documents that it only reads. Adding `const` is
   implicit everywhere; dropping it never is.
-* **Slots say what they hold.** A field, element, global or annotated
+* **Slots declare their writability.** A field, element, global or annotated
   variable holds a read-only reference only if its type is `const`:
   `struct Named { name: const u8[:] }` can hold a literal, `struct Buf {
   bytes: u8[:] }` cannot. An un-annotated variable takes its initializer's
   constness, so `var t = trim(line);` for a read-only `line` is a
   `const u8[:]` cursor.
 * `const` is **shallow**: a reference read out of a field of a `const
-  Box&` is as writable as the field's own type says.
+  Box&` is as writable as the field's own type allows.
 
 ```goose
 fn upper_first(s: u8[:]) { if s.len > 0 && s[0] >= 'a' { s[0] -= 32; } }
@@ -2292,20 +2315,19 @@ pointee's type is a **candidate**. With one candidate, the reference is rooted
 there exactly. With several, it is rooted at all of them inexactly.
 
 Some operations need an array's exact identity: storing a relative link, calling
-`index_of`, or determining which array a shrink through the reference frees. If
-the checker cannot choose, it reports the candidates: "`n` was read out of
-`slots` and may point into `pool` or `spare`". Two rules narrow the candidates.
-A relative link `in pool` points exactly into `pool`. A local holder whose
-stores are all known to the checker is rooted at the values stored into it. Spec
-§9.5.
+`index_of`, or determining which array a shrink through the reference frees. If the checker cannot choose, it reports the candidates: "`n` was read out of
+`slots` and may point into `pool` or `spare`". Relative links and known local
+holders narrow the candidates: a relative link `in pool` points strictly into
+`pool`, and a local holder whose stores are all known to the checker is rooted
+at the values stored into it. Spec §9.5.
 
 ### Reading the errors
 
-When the checker rejects something, read the whole message. It names the
-reference *and* where it was bound, the holder *and* the line that stored
-into it, the instantiation *and* the call chain that produced it. Use
-those two locations to decide which end to change: use the view for the
-last time before the shrink, move the shrink, or move the declaration.
+When the typechecker rejects a program, read the full message. It reports both
+sides of the mismatch—such as a reference and where it was bound, a holder and
+where the reference was stored, or an instantiation and its call chain—so you
+know whether to finish using a view earlier, move a shrink, or move a
+declaration.
 
 ---
 
@@ -2317,13 +2339,12 @@ because a shrink frees elements that something may still point at.
 
 ### Grow-only arrays shrink where nothing points in
 
-"Grow-only" names a guarantee, not an operation set: **a `T[>..]` never
-shrinks while a reference or slice into it can be live.** Memory below the
-top never moves and is never reused while the owner lives, so every
-reference into the array stays valid for as long as it can be named. A
-shrink (`pop`, `pop_n`, `resize` downward, `clear`, or assigning the
-whole array) is legal exactly where the compiler can see that nothing
-rooted in the array is still in use:
+"Grow-only" guarantees that **a `T[>..]` never shrinks while a reference or
+slice into it can be live.** Memory below the top never moves and is never
+reused while the owner lives, so every reference into the array stays valid
+for as long as it can be named. A shrink (`pop`, `pop_n`, `resize` downward,
+`clear`, or assigning the whole array) is legal wherever the compiler can
+prove that nothing rooted in the array is still in use:
 
 * no reference or slice *variable* rooted at the array is used after the
   shrink (in its own block, an enclosing block, or a later iteration of a
@@ -2335,10 +2356,9 @@ rooted in the array is still in use:
   a.pop()` is not, because it reads its left operand first).
 
 The test is liveness, not scope: a slice whose last use is before the
-shrink is dead, and the shrink is fine. So a scratch buffer refilled per
-iteration can hand out slices of itself freely. The error, when there is
-one, names the holder and the line where a reference into the array was
-stored into it.
+shrink is dead, and the shrink is fine. A scratch buffer refilled per
+iteration can therefore hand out slices freely. When a shrink is rejected,
+the error reports the holder and the line where the reference was stored.
 
 ```goose
 fn reset(buf: u8[>..]&) { buf.clear(); }
@@ -2376,15 +2396,15 @@ find its last element. Spec §5.1.
 ### Grow-shrink arrays keep their references in variables
 
 A `T[>..<]` holds fixed-size elements and shrinks from anywhere: on a
-local, through a reference, on a global, as a struct's tail. The
-trade-off is that **references and slices into it live in variables
-only.** They may be bound to a local, passed down and returned, but never
-stored into a field, an element, a global or a literal. After a pop, the
-freed memory at the top of the stack may be reused by a different type, so
-no reference into it may outlive the next shrink. Because such references
-are kept out of storage, the check only needs to scan the variables in
-scope. A shrink is an error while any such variable is still used
-afterwards; the error names the variable and where it was bound.
+local, through a reference, on a global, as a struct's tail. However,
+**references and slices into it may live in variables only.** They may be
+bound to a local, passed down and returned, but never stored into a field, an
+element, a global or a literal. After a pop, the freed memory at the top of
+the stack may be reused by a different type, so no reference into it may
+outlive the next shrink. Because such references are kept out of storage, the
+check only needs to scan the variables in scope. A shrink is an error while
+any such variable is still used afterwards; the error reports the variable and
+where it was bound.
 
 ```goose
 fn main() {
@@ -2416,15 +2436,15 @@ shares one scratch stack ([section 19](#19-recursion)). Spec §5.2.
 `T[..k]` and `T[..]` grow and shrink freely within their capacity, and
 references into them are allowed and survive pops: the capacity and the
 element type are fixed, so a slot once written stays a valid value of the
-element type forever. A stale reference reads whatever value the slot
-holds now, never corrupt memory. Exceeding the capacity aborts. Spec §5.3.
+element type forever. Reading through a stale reference returns whatever value is currently in that
+slot, without corrupting memory. Exceeding the capacity aborts. Spec §5.3.
 
 ### Assigning a whole array
 
 An lvalue may be assigned after construction when its size cannot change,
 or when it can absorb the change:
 
-* fixed-size `var` lvalues: a plain overwrite;
+* fixed-size `var` lvalues: a direct overwrite;
 * a whole resizable array, or a value whose tail is one: assignment means
   *clear, then construct*. The right-hand side is built where the old
   elements were, so it may not use the array at all, not even its length
@@ -2481,7 +2501,7 @@ struct bundling an `items` array and its reuse metadata in one declaration.
 Owners must be local or global variables; functions take them by reference.
 
 **`reusable` and `reusable[]` are deprecated.** The builtins remain available
-for existing code and the [remaining migration gaps](design/root_structs.md#separate-follow-up-reusable-pools-in-the-stdlib).
+for existing code and the [remaining migration gaps](design/root_structs.md#what-still-keeps-reusable-in-the-language).
 Their removal is a later step.
 
 Import `slot_pool` to use these operations:
@@ -2493,12 +2513,11 @@ Import `slot_pool` to use these operations:
 | `a.free(i)` | records slot `i` for reuse; aborts if `i` is out of range |
 
 `free` releases no memory and ends no lifetime. **Every element remains a
-valid, live value of its type at all times**, so a reference to a freed
-and reused slot reads a *different value of the correct type*: a logic
-bug of the same kind as a stale index, never memory corruption, type
-confusion or an out-of-bounds access. Such logic bugs are the full extent
-of the unsafety, and this design is what lets tree-mutating workloads run
-without an allocator.
+valid, live value of its type at all times**, so reading through a reference
+to a freed and reused slot returns a *different value of the same type*. Like
+a stale index, that is a logic bug rather than memory corruption, type
+confusion, or an out-of-bounds access, which lets tree-mutating workloads run
+without a heap allocator.
 
 ```goose
 import slot_pool;
@@ -2521,8 +2540,7 @@ slots 0 1 0, pool length 3
 ```
 
 A pool may be a local or a global. Its `items` array never shrinks through
-the pool API; `items.len` includes free slots. Use `items` for ordinary array
-access, and pass the owner as `slot_pool<T>&`. Elements must be fixed-size.
+the pool API; `items.len` includes free slots. Use `items` for normal array access, and pass the owner as `slot_pool<T>&`. Elements must be fixed-size.
 `alloc_index` and `alloc_ref` take normally copyable values. For fresh values
 with self-relative links or pool-relative `self`, use
 `pool.alloc_with() { Node { value: 1, me: self } }`: the builder runs once,
@@ -2543,7 +2561,7 @@ tree of free spans that merges neighbours:
 | `a.realloc_slice(s, n) -> T[:]` | `s` resized to `n` elements, in place where it can be, else freed and copied to where `alloc_slice(n)` puts it |
 
 This suits the child lists of an n-ary tree: each node's entries are one
-contiguous run that can be walked as a plain slice.
+contiguous run that can be walked as a regular slice.
 
 ```goose
 import slice_pool;
@@ -2580,9 +2598,8 @@ subranges, empty slices, high-water storage and relocation.
 A slot or a run that is taken and never given back is a leak, and one given
 back twice is handed out twice, to two users of the same storage. Declaring
 the handle `linear` makes giving it back exactly once a rule the checker
-follows. This is the linear form of
-[design/ownership.md](design/ownership.md), implemented to gain experience
-with it: the rules here may still change.
+follows. The feature is experimental: the rules here may still change, and
+[design/ownership.md](design/ownership.md) has what may be added.
 
 `linear` is a type qualifier, written before the type: `linear Conn&`,
 `linear Conn?`, `linear u8[:]`, `linear Window` for a struct, `linear u64`
@@ -2592,28 +2609,30 @@ one thing *consumes* it:
 
 * passing it to a parameter declared `linear`;
 * returning it from a function whose result is declared `linear`;
-* storing it where the type says `linear`: a field of a struct literal, an
+* storing it where the type is `linear`: a field of a struct literal, an
   element pushed onto an array, a `replace`;
 * binding it to a variable whose declaration writes the type:
   `let b: linear Conn& = a;` moves, and `a` holds nothing afterwards;
-* a `defer` that does one of these, which claims it for every exit of the
-  block the `defer` is in.
+* a `defer` that does one of these, or takes or replaces it, which claims it
+  for every exit of the block the `defer` is in. The body runs after the
+  code at those exits, so it must leave the variable empty or consumed: a
+  value it stored there would be held past every exit.
 
-Every other use *borrows* it as its plain type: reading and writing through
-it, passing it to a parameter declared `Conn&` or left untyped, comparing
-it. A borrow discharges nothing. `linear` is checked and then erased: there
-are no destructors, and no code runs at a scope exit.
+Every other use *borrows* it as its underlying type: reading and writing
+through it, passing it to a parameter declared `Conn&` or left untyped,
+comparing it. A borrow discharges nothing. `linear` is checked and then
+erased: there are no destructors, and no code runs at a scope exit.
 
 A declaration without a type takes over a value that nothing holds yet, such
 as the result of `open(1)` below. One that a variable holds it does not
-take: `let b = a;` is an error, because nothing in it would say which of
-three things is meant, and each has a spelling. `let b: linear Conn& = a;`
-moves, `let b .= a;` borrows, and `let c = copy(a);` copies what `a` refers
-to, where that holds no linear value itself. A function whose result type is
-inferred is held to the same: it returns a handle it was given only by
-declaring `-> linear Conn&`.
+take: `let b = a;` is an error, because it is ambiguous between moving,
+borrowing, and copying, each of which has explicit syntax.
+`let b: linear Conn& = a;` moves, `let b .= a;` borrows, and
+`let c = copy(a);` copies what `a` refers to, where that holds no linear
+value itself. A function whose result type is inferred is held to the same:
+it returns a handle it was given only by declaring `-> linear Conn&`.
 
-The pools give and take such handles beside their plain operations:
+The pools provide linear operations alongside their non-linear ones:
 
 | Operation | Meaning |
 |---|---|
@@ -2706,6 +2725,12 @@ only through two builtins:
 * `take(place)` returns the value a place holds and leaves the place empty;
 * `replace(place, v)` stores `v` and returns what was there, to be consumed.
 
+`replace` finds its place before it computes `v`, as an assignment does, so
+`v` may not shrink the array that place lies in: the swap-remove
+`replace(xs[i], xs.pop())` is an error, like `xs[i] = xs.pop()`
+([section 13](#13-growing-shrinking-and-assigning-whole-arrays)). Pop into a
+variable first, and replace with that.
+
 Assigning over a linear field would drop what it holds, so it is an error
 unless the code has just emptied the field, as `grow` above does. What the
 checker has seen emptied through a variable it forgets at any other store of
@@ -2747,9 +2772,9 @@ that pool's, and storing another pool's handle in it is a compile error.
 A pool whose elements hold linear values has the linear operations only. Its
 `alloc_ref`, `free`, `recycle_all` and their kin are compile errors, since a
 slot freed by index would be reused with whatever its element still held;
-the library says so with `const assert !holds_linear<T>`. What remains
+the library enforces this with `const assert !holds_linear<T>`. What remains
 outside the checker is the pool's own bookkeeping: `items` and `free_slots`
-are ordinary fields, and code that writes them directly can still lose a
+are regular fields, and code that writes them directly can still lose a
 slot.
 
 **Arrays.** A growable array may hold elements with linear fields. `push`
@@ -2757,10 +2782,10 @@ moves an element in and `pop` moves one out; `clear`, `pop_n`, `resize`,
 `copy` and assignment of the whole array are rejected, and a `for` over it
 binds by reference. A local array of such elements must be empty where its
 scope ends, which is the one check `linear` adds to a running program: it
-aborts otherwise, naming the declaration. A global one has no scope exit.
+aborts otherwise, reporting the declaration. A global one has no scope exit.
 
 **`trusted fn`.** An obligation begins and ends in a function declared
-`trusted`: only there may a plain value be returned as `linear`, a `linear`
+`trusted`: only there may a non-linear value be returned as `linear`, a `linear`
 parameter end without a consumer, and a slot holding linear fields be
 overwritten. The checker still holds a trusted fn to one thing: where it
 ends a handle's claim, the linear fields of the element the handle points at
@@ -2788,9 +2813,8 @@ window 7, open 1
 serialized image. It may not be an enum's payload, an element of a fixed or
 frozen array, a field of a root struct, or a global that is not an optional,
 a slice or an array. A slice of elements with linear fields
-cannot be released as a run: keep such elements in a `slot_pool`. The plain
-pool operations (`alloc_ref`, `free`, `free_slice`) remain and are not
-checked: the rule covers a pool's slots as far as they are taken and
+cannot be released as a run: keep such elements in a `slot_pool`. The non-linear pool operations (`alloc_ref`, `free`, `free_slice`) remain and
+are not checked: the rule covers a pool's slots as far as they are taken and
 released through the operations above.
 
 ### Deprecated builtin pools
@@ -2829,8 +2853,8 @@ type** `uN upto a` is an unsigned integer that is at most `a.len`, used
 for the end of a range. `a` names a global `var` array (including deprecated `reusable var`)
 or a mutable array field of a global `var` root, such as `u32 in graph.nodes`.
 It must be grow-only with fixed-size elements, and the array is part of the
-type's identity: `u32 in nodes` is neither `u32` nor `u32 in edges`. The
-value is the plain integer.
+type's identity: `u32 in nodes` is neither `u32` nor `u32 in edges`. At runtime
+it is just the underlying integer.
 
 ```goose
 struct Node { lo: u32 upto edges, hi: u32 upto edges, weight: i32 }
@@ -2844,8 +2868,8 @@ var edges: NodeId[>..] = [];
   moved to this point, and the bounds-check pass elides it where it would
   elide `a[x]`. `as!` cannot make one, and a literal never adapts to one.
 * **Using one.** Indexing `a` with an index of `a` needs no check. A
-  value converts implicitly to its plain integer type, so arithmetic on it
-  gives plain integers; compound assignment on a place of an index type is
+  value converts implicitly to its underlying integer type, so arithmetic
+  produces regular integers; compound assignment on a place of an index type is
   an error, and so is memberwise arithmetic on a struct or fixed array
   holding one.
 * **Loops.** `for i in lo..hi` whose bounds are index or bound types of
@@ -2859,6 +2883,9 @@ var edges: NodeId[>..] = [];
   anywhere, so a value once in range stays in range. An index type has no
   default value. `from_bytes` checks every index in an image against its
   array.
+* **An index or null.** `uN in? a` holds an index of `a` or `null`, for a link
+  that may be absent. A test narrows it to the index
+  ([an example](#a-context-whose-ids-need-no-checks)).
 
 An index type takes no postfix, so an array of them is
 `(u32 in nodes)[>..]` or, with the alias, `NodeId[>..]`. An index type
@@ -2899,7 +2926,18 @@ fn main() {
 21 1 2
 ```
 
-Spec §3.11, `docs/design/index_types.md`.
+**An index or a relative reference.** Both `u32 in nodes` and
+`Node&<u32 in nodes>` ([section 11](#11-relative-references)) are checked
+once, when they are stored, and followed without a check. Use a relative
+reference for a link that is only ever followed: a list, a tree, a map slot
+that points at a node. It works for elements of variable size, which cannot be
+indexed, and for a field inside an element. Use an index where the number
+itself is useful: to reach several parallel arrays, to compute a neighbour or a
+range, to compare or sort, to load with `from_bytes`, or to leave the process,
+as a mesh's index buffer goes to a GPU. A `u16` index reaches 65,535 elements
+of any size, and a `u16` link 64 KB of the pool.
+
+Spec §3.11.
 
 ### `checkfree fn`
 
@@ -2940,16 +2978,422 @@ Inside a `checkfree` function, the compiler must prove at least these
 checks unnecessary:
 
 * a constant index into a fixed array;
-* an index of `a`'s index type into `a`;
+* an index of `a`'s index type into `a`, also through a reference parameter
+  that is that global at every call
+  ([below](#a-library-whose-ids-need-no-checks));
 * an index of `a`'s index type into `b`, where `b.len >= a.len` was
   asserted and neither array has changed since;
 * a `for` index into the array whose length is its count;
 * `a[i]` after a condition established `0 <= i < a.len`;
 * a repeat of a check already passed.
 
-The error names the check that remained and why. `checkfree` goes after
+A call in such code also has to establish the `requires` clause of what it
+calls ([below](#requires)). The error reports which check remained and why.
+`checkfree` goes after
 `export` and before `inline`, `simd`, `recursive` or `fn`, and a nested
-function inherits it. Spec §7.14.
+function inherits it. Spec §7.14. `goose check --claims` lists the functions
+that could be declared so as they stand, and `--claims-since` compares with an
+earlier report: it lists the checks an edit left unproven.
+
+### `abortfree fn`
+
+`abortfree` asks for more: that nothing which runs inside the function can
+abort at all. Besides the bounds checks, it refuses a division whose divisor
+may be 0, a `push` that may not fit a limited array, a `pop` that may find the
+array empty, an `assert` that may fail and an `abort` that may be reached, in
+the function and in all it calls:
+
+```goose
+struct Recent { times: i64[..4] }
+
+abortfree fn note(r: Recent&, at: i64) {
+    if r.times.len < 4 { r.times.push(at); }        // full: dropped
+}
+
+abortfree fn mean_gap(r: const Recent&) -> i64 {
+    let n = r.times.len;
+    if n < 2 { return 0; }                          // so there is a last, and n - 1 > 0
+    (r.times[n - 1] - r.times[0]) / (n - 1)
+}
+
+fn main() {
+    var r = Recent { times: [] };
+    for t in [3, 8, 15, 21, 40] { note(r, t); }
+    print(mean_gap(r));
+}
+```
+
+```
+6
+```
+
+Without its condition, the `push` is an error that says what is missing:
+
+```goose
+abortfree fn note(times: i64[..4]&, at: i64) {
+    times.push(at)          // error: nothing shows times.len + 1 <= 4
+}
+
+fn main() {
+    var times: i64[..4] = [];
+    for t in hardware_threads() { note(times, t); }
+}
+```
+
+Such a function states what it needs in a condition, or in a `requires`
+clause, which is for its callers to meet ([below](#requires)). An `assert`
+does not help, since it can fail itself. The condition has to compare
+variables and lengths: read a field or an element into a `let`, test that, and
+divide by it. Some operations have a check that
+nothing removes, so they are errors in any `abortfree` code: `resume`, storing
+a relative reference narrower than 64 bits, and the operations of a slice
+pool. A `qget` without a time is one too, since it may wait forever.
+
+What stays possible is a call of `exit`, and running out of stack or memory:
+growing a `[>..]` array and printing are therefore fine. `goose check
+--claims` lists the functions that could be declared so. `abortfree` includes
+`checkfree`, stands where it does, and is not written beside it. Spec §7.19.
+
+### `requires`
+
+A function can say in its signature what every call of it must meet:
+
+```goose
+fn mid(xs: i64[:], lo: i64, hi: i64) -> i64
+    requires 0 <= lo && lo < hi && hi <= xs.len
+{
+    xs[(lo + hi) / 2]                          // no check: the clause says so
+}
+
+fn middle(xs: i64[:]) -> i64 {
+    if xs.len == 0 { return 0; }
+    mid(xs, 0, xs.len)                         // established here: nothing to check
+}
+
+fn main() {
+    let xs: i64[5] = [4, 8, 15, 16, 23];
+    print(middle(xs), " ", mid(xs, 1, 3));
+}
+```
+
+```
+15 15
+```
+
+The clause is an `assert` at the start of the body, with three things added.
+It is judged at every call, in the caller's state, and the check goes when
+all calls establish it. A call that cannot be shown to is checked when it
+runs, and aborts with `requires clause not met`. Inside a `checkfree`
+function such a call is a compile error, which names the part of the clause
+that is open:
+
+```goose
+fn at(xs: i64[:], i: i64) -> i64 requires i >= 0 && i < xs.len { xs[i] }
+
+checkfree fn next(xs: i64[:], i: i64) -> i64 {
+    if i < 0 || i >= xs.len { return 0; }
+    at(xs, i + 1)                  // error: open is `i < xs.len` (here `i + 1 < xs.len`)
+}
+
+fn main() {
+    let xs: i64[] = [2, 0, 1];
+    print(next(xs, xs[0]));
+}
+```
+
+A call that can only fail is a compile error in any function, as
+[every check that can only fail](#checks-that-can-only-fail) is:
+
+```goose
+fn at(xs: i64[:], i: i64) -> i64 requires i >= 0 && i < xs.len { xs[i] }
+fn last(xs: i64[:]) -> i64 { at(xs, xs.len) }     // error: `xs.len < xs.len`
+fn main() { let xs: i64[2] = [1, 2]; print(last(xs)); }
+```
+
+Each specialization is checked separately. If `first<i64 N>` calls
+`at(xs, 0)` on an array of length `N`, an instance for `N == 0` gets an
+error even if all the others pass. A guard such as `if N == 0 { return 0; }`
+before the call rules it out for that instance. The error shows which
+calls led to the failing instance.
+
+The condition is integer comparisons joined by `&&`, over parameters,
+globals, constants, arithmetic on those, and the `.len` of an array or slice,
+reached through fields too (`g.cells.len`). For an integer stored in a
+field or an element, a call, a float or `||`, write an `assert` in the body.
+
+Which conditions can the compiler prove? A guard such as
+`if n == 0 { return 0; }` establishes `n != 0` for a later call, even
+for a signed integer of unknown sign. Together, `n != 0` and `n >= 0`
+establish `n > 0` in either order. Writing to `n`, even through a reference,
+can lose the proof.
+
+More complex arithmetic can leave a check even when the arguments are
+unchanged. For example, a function requiring `n % 2 == 0` can pass `n` to
+another with the same clause. The compiler can bound each remainder but
+may fail to show that the two evaluations agree. The second call then
+keeps a run-time check, or gives an error in `checkfree` and `abortfree`
+code.
+
+An `extern fn` and a `coro fn` take no clause. `main`, an `export fn`, a
+thread's entry point and a `format` overload check theirs on every call
+that comes from outside the program's own calls. Spec §7.17.
+`goose check --claims` lists the calls that leave a clause open.
+
+### `ensures`
+
+A function can also say what is so whenever it returns. Its results get names
+for that, as its parameters have:
+
+```goose
+fn largest(xs: i64[:]) -> at: i64
+    requires xs.len > 0
+    ensures 0 <= at && at < xs.len
+{
+    var best = 0;
+    for x, i in xs { if x > xs[best] { best = i; } }
+    best
+}
+
+fn fill(out: i64[>..]&, n: i64) requires n >= 0 ensures out.len == n {
+    out.clear();
+    for i in n { out.push(i * 7 % 5); }
+}
+
+fn main() {
+    var xs: i64[>..] = [];
+    fill(xs, 9);
+    print(xs[largest(xs)], " ", xs[8]);     // no check on either
+}
+```
+
+```
+4 1
+```
+
+The compiler proves the clause at every return, so it costs nothing when the
+program runs. Callers can rely on it wherever they are: in a recursive cycle,
+where the call is not inlined, and when the body changes to another that keeps
+the promise. Where it cannot be proven the function does not compile:
+
+```goose
+fn half(n: i64) -> r: i64 ensures r >= 0 { n / 2 }    // error: `r >= 0` is not proven at this return
+fn main() { print(half(6)); }
+```
+
+Then either the clause promises too much, the function has to ask for more
+(`requires n >= 0`), or the reason is one the compiler does not find. For the
+last, state it with an `assert` before the return, which is checked as any
+other is. For what a function leaves in an array, that is the end of the body:
+
+```goose
+let W = 32;
+let H = 8;
+
+fn generate(img: u8[>..]&) ensures img.len == W * H {
+    img.clear();
+    for y in H { for x in W { img.push((x ^ y) as u8); } }
+    assert(img.len == W * H);       // the two loops together push W * H
+}
+
+fn main() {
+    var img: u8[>..] = [];
+    generate(img);
+    print(img[W * H - 1]);          // no check
+}
+```
+
+```
+24
+```
+
+The compiler uses the function's `requires` clause and what the functions
+it calls promise. It can also infer results of simple integer helpers
+such as `min` and `max`. Conditions are written as those of `requires`
+are, over the results too: an integer by its name, an array or slice by its
+`.len`. Lengths of arrays passed by reference are those at the return.
+Leave out what a caller could not tell from its own variables: a `var`
+parameter and the fields of a struct passed by value or returned are errors
+in a clause.
+
+What it proves best are ranges and lengths:
+
+* a position a search found, or -1 (`-1 <= at && at < xs.len`), also of a
+  binary search;
+* a counter or an array that a `for` loop grows by one element at most each
+  time round (`n <= xs.len`, `out.len <= xs.len`), and by exactly one
+  (`out.len == xs.len`);
+* a value kept in range by `min`, `max`, `clamp`, `%` or its type;
+* the index of an element just pushed (`at == xs.len - 1`).
+
+It does not find a sum over nested loops, as above, or of two lengths, and says
+nothing about elements. A pair such as `found` and `at` cannot be tied
+together, for want of `||`: let the search return -1 or `xs.len` for "none"
+and test that.
+
+Many of the standard library's functions say so in their signatures
+([stdlib.md](stdlib.md)): `position`, `lower_bound`, `rand_int`, `trim` and
+`split` among them. An `extern fn` and a `coro fn` take no clause. Spec §7.18.
+
+### A context whose ids need no checks
+
+A compiler, an editor or a game keeps its arrays in one struct and stores
+ids into those arrays in each other's elements. Handed to every function as
+`ctx: Context&`, that struct has no index types, since an index type names a
+global: each use of a stored id is then checked, and no `assert` helps,
+because the id was read out of an element. Make the struct a `root struct`
+and its one instance a global, and give each id its array's type:
+
+```goose
+struct Token { kind: u8, at: u32 }
+struct Node { token: TokenId, weight: i32 }
+root struct Context { tokens: Token[>..] = [], nodes: Node[>..] = [] }
+var ctx = Context {};
+type TokenId = u32 in ctx.tokens;
+type NodeId = u32 in ctx.nodes;
+
+fn add_token(kind: u8, at: u32) -> TokenId {
+    ctx.tokens.push(Token { kind, at });
+    return (ctx.tokens.len - 1) as TokenId;
+}
+
+fn add_node(token: TokenId, weight: i32) -> NodeId {
+    ctx.nodes.push(Node { token, weight });
+    return (ctx.nodes.len - 1) as NodeId;
+}
+
+checkfree fn start_of(n: NodeId) -> u32 { ctx.tokens[ctx.nodes[n].token].at }
+
+fn main() {
+    add_node(add_token(1, 0), 5);
+    let n = add_node(add_token(2, 7), 3);
+    print(start_of(n));
+}
+```
+
+```
+7
+```
+
+The functions share one `ctx`. One that takes it as a parameter,
+`c: Context&`, needs no check in `c.nodes` for an id of `ctx.nodes` either, as
+long as every call of it passes `ctx`. Passing a `TokenId` where a `NodeId` is
+expected is a compile error. An id can still index a different array as a
+plain integer, with the usual bounds check. Here the checks are where ids
+are made. In a program that hands its context around, `goose check --claims`
+can suggest where index types would remove checks.
+
+An id that may be absent has the optional form, `u32 in? ctx.nodes`: an index
+or `null`. A test narrows it as it does a `T?` ([optionals](#optionals)), and what it
+narrows to is a `NodeId`, which needs no check:
+
+```goose
+struct Node { value: i32, next: MaybeNode }
+root struct Context { nodes: Node[>..] = [] }
+var ctx = Context {};
+type NodeId = u32 in ctx.nodes;
+type MaybeNode = u32 in? ctx.nodes;
+
+fn prepend(value: i32, next: MaybeNode) -> NodeId {
+    ctx.nodes.push(Node { value, next });
+    return (ctx.nodes.len - 1) as NodeId;
+}
+
+checkfree fn total(list: MaybeNode) -> i64 {
+    var sum = 0;
+    var at = list;
+    while at {
+        sum += ctx.nodes[at].value;
+        at = ctx.nodes[at].next;
+    }
+    return sum;
+}
+
+fn main() {
+    let last = prepend(3, null);
+    let first = prepend(4, last);
+    print(total(first), " ", ctx.nodes[first].next, " ", ctx.nodes[last].next);
+}
+```
+
+```
+7 0 null
+```
+
+An id converts to a `MaybeNode` by itself, and an optional field left out is
+null. Nothing else converts: `m + 1`, `nodes[m]` and `let n: i64 = m` are errors
+until a test has shown that `m` is not null. Where you know that it is not, and
+the compiler does not, `m as NodeId` converts it and aborts on null. A grow-only
+array takes `u32 in?` or `u64 in?`; a fixed-size one also takes the narrower
+widths, if one value is left for null.
+
+Read a link into a local before testing it, as `total` does: what a test
+says is remembered of a local, and not of a field. An index that adds the
+element it names, as in `ctx.nodes[add_node(…)]`, aborts, because the length
+is read before the index is worked out; give the new id a name first.
+
+### A library whose ids need no checks
+
+A library cannot name the global that a program keeps its data in. Make it
+generic over the type of its ids, and let the program fill that in with an
+index type of its own global:
+
+```goose
+// The library: I is the id of a node.
+struct Edge<I> { to: I, cost: i64 }
+root struct Graph<I> { names: i64[>..] = [], edges: Edge<I>[>..] = [] }
+
+fn add<I>(g: Graph<I>&, name: i64) -> I {
+    g.names.push(name);
+    return (g.names.len - 1) as I;
+}
+
+fn connect<I>(g: Graph<I>&, to: I, cost: i64) {
+    g.edges.push(Edge<I> { to, cost });
+}
+
+checkfree fn dearest<I>(g: Graph<I>&) -> i64 {
+    var cost = 0;
+    var name = -1;
+    for e in g.edges {
+        if e.cost > cost { cost = e.cost; name = g.names[e.to]; }
+    }
+    return name;
+}
+
+// A program with two of them. Each has ids of its own type.
+var roads = Graph<u32 in roads.names> { .. };
+var rails = Graph<u32 in rails.names> { .. };
+
+fn main() {
+    let a = roads.add(100);
+    let b = roads.add(200);
+    roads.connect(a, 5);
+    roads.connect(b, 9);
+    rails.connect(rails.add(300), 1);
+    print(roads.dearest(), " ", rails.dearest());
+}
+```
+
+```
+200 300
+```
+
+`roads` and `rails` are of different types, so `rails.connect(a, 1)`, with an
+id of `roads`, is a compile error, and `dearest` is compiled once for each. In
+each, `g` is the same global at every call, which the compiler finds from the
+calls: `g.names` is then the array that the ids index, and `checkfree` holds.
+Two globals of *one* type, `Graph<u32 in roads.names>`, would be passed to one
+`dearest`, and its check would stay.
+
+This holds for a `let` that names the reference or a field of it, and for a
+parameter that takes the array, `names: i64[>..]&`. It does not for a `var`
+parameter, which can be rebound, for a slice, which has the length it was made
+with, or for an `export fn`, which C code may call.
+
+An id that may be absent is a type parameter of its own, `<I, O>` with
+`Graph<u32 in g.nodes, u32 in? g.nodes>`, since `I?` in the library is an
+optional *reference* to an `I`. With plain integers for the ids, the graph
+can be a local, and the checks stay.
 
 ---
 
@@ -3063,11 +3507,11 @@ Spec §6.4.
 written in ends, however it ends: falling off the end, `break`,
 `continue`, `return`, a block's `return` through a higher-order function,
 or a `return … from` passing through the function. A `defer` in a loop
-body runs at the end of every iteration. An exit runs the defers written
-before it, latest first, so a cleanup sits next to what it cleans up and
-is skipped where that never happened. The body is ordinary code run later:
-it sees variables as they are at the exit, and on a `return` it runs after
-the returned value is built and before the block's storage is released.
+body runs at the end of every iteration. An exit runs the defers written before it, latest first, keeping cleanup next
+to setup and skipping it if setup was never reached. The body runs as normal
+code at exit: it sees variables as they are at the exit, and on a `return` it
+runs after the returned value is built and before the block's storage is
+released.
 
 ```goose
 var depth = 0;
@@ -3102,20 +3546,23 @@ in the block
 block done
 ```
 
-The body is checked where it is written, so it names only what is declared
-before it, and a `var` optional narrowed before it is not narrowed inside
-it, since an assignment before an exit may undo that. Three things it may
-not do, each a compile error:
+The body is checked where it is written, so it can refer only to what is
+declared before it, and a `var` optional narrowed before it is not narrowed
+inside it, since an assignment before an exit may undo that. A `defer` body
+cannot:
 
 * **Leave.** No `return`, `break` or `continue` in it may target anything
   outside it, including a `return` in a block passed to a call in the body.
 * **Use long-distance returns.** It may not call a function that does
   `return … from`, propagates one, or catches one, since the body may run
   while such a return is in flight ([section 20](#20-long-distance-return-and-errors));
-  the error names the chain of calls that brings the machinery in.
+  the error reports the call chain that brings the machinery in.
 * **Name the function's named result.** A local that the function returns
   by name is built where the caller receives it ([section 17](#results)),
   and is complete when the body runs.
+* **Shrink what an exit carries out.** A `return`'s, a `break`'s or a
+  block's value is complete before the bodies its exit runs, so a reference
+  or slice in it may not point into an array one of them shrinks.
 
 A `defer` belongs in a function: a global initializer has no scope exit.
 Nothing runs a defer where no exit happens: `abort`, a failed `assert` or
@@ -3178,8 +3625,8 @@ fn main() {
 `const for` specializes a fragment once per entry of a compile-time
 sequence: the fields of a struct, the variants of an enum, a list of
 types, or a list of constants.
-It is the language's reflection, with no runtime iterator and no
-metadata: each copy of the body is ordinary code.
+It is the language's reflection, with no runtime iterator and no metadata:
+each generated copy of the body is normal code.
 
 ```goose
 struct Point { x: i64, y: i64, label: u8[..8] }
@@ -3217,10 +3664,13 @@ Point { 2, 3, "pt" }
 
 `fields<T>` binds each field's name (a string constant) and an
 *accessor*, usable as `v.A` or as the label `A:` in a literal of that
-struct type. `types<…>` binds a type, and `[…]` binds a constant
+struct type. Add a third binding, `const for <N, A, U> in fields<T>`, to
+use the field's type without constructing a `T`. This is the type you
+read: for a `varint` field, `same<U, i64>` is true.
+`types<…>` binds a type, and `[…]` binds a constant
 (literals, named constants, and the integer expressions an array size
-allows). A statement fragment is a scope of its own for each entry, and a
-constructor fragment contributes initializers. `break` and `continue`
+allows). A statement fragment gets its own scope for each entry, and a constructor
+fragment contributes initializers. `break` and `continue`
 cannot cross an expansion.
 
 `variants<E>` binds each variant's name and the variant `V`, which is
@@ -3260,7 +3710,7 @@ Rect
 Dot
 ```
 
-Spec §6.5, `docs/design/const_for.md`.
+Spec §6.5.
 
 ### `const if`: selection at specialization time
 
@@ -3268,8 +3718,8 @@ Spec §6.5, `docs/design/const_for.md`.
 specialized, and generates nothing of the others. It stands where a
 `const for` stands: in a statement list, a constructor's initializer list,
 or a `match`'s arm list, with fragments of that list's kind in each branch.
-A chain continues with `else const if`; a plain `else if` after a
-`const if` is an error.
+A chain continues with `else const if`; a regular `else if` after a `const if`
+is an error.
 
 ```goose
 struct Item { name: u8[..8], price: i64, tax: i64 = 20, discount: i64 = 0 }
@@ -3342,11 +3792,10 @@ what they mean in an `if`. In a constructor the chosen entries join the
 initializer list, and in a `match` the chosen arms join the arm list, so a
 `const for` over `variants<E>` can leave some variants to written arms.
 
-`const assert c, "message";` is the statement that requires such a condition
-instead of choosing by it. Where the condition is false in a specialization
-the compile fails with the message, reported at the call that made the
-specialization. It is how a generic function says what it cannot be
-instantiated with:
+`const assert c, "message";` requires a compile-time condition instead of
+branching on it. When the condition is false in a specialization, compilation
+fails with the message at the call site that triggered the specialization. Use
+it to reject invalid type arguments in a generic function:
 
 ```goose
 fn fill<T>(dst: T[:], v: T) {
@@ -3365,14 +3814,14 @@ fn main() {
 [7, 7, 7]
 ```
 
-Spec §6.5, `docs/design/const_for.md` section 11.
+Spec §6.5.
 
 ### Functions that never return
 
-`abort(msg)` and `exit(code)` never return, and the checker takes this
-into account: a branch that ends in one gives no value, statements after
-one are not checked, and this propagates through calls, so a function may
-end in a call to one without a dummy result.
+`abort(msg)` and `exit(code)` never return, and the checker takes this into
+account: a branch ending in one does not need to produce a value, statements
+after one are not checked, and this propagates through calls, so a function
+may end in a call to one without a dummy result.
 
 ```goose
 fn fail(what: u8[:]) { abort(str("cannot ", what)); }
@@ -3421,13 +3870,14 @@ fn blur_row(above: u8[:], here: u8[:], below: u8[:], out: u8[:]) {
 }
 ```
 
-`goose --bce-lines` reports, per line, which checks survived. The other
+`goose check --claims` reports, per function, which checks stay and why
+([command line §4](command_line.md#4-checking-a-program)). The other
 aborts that remain in every build are division by zero, a limited
 array's capacity overflow, shrinking below empty, a relative-reference
 offset that does not fit its width, a failed `assert`, and data-stack
-exhaustion. All of them are clean aborts with a message and the line of
-the check that failed; a check inside a standard library function names the
-line of the program's code that called the library. Spec §9.3, §10.5.
+exhaustion. Each aborts with an error message and the failing source line (for a check
+inside the standard library, the line in your code that called it). Spec §9.3,
+§10.5.
 
 ---
 
@@ -3451,9 +3901,19 @@ order-independent. Spec §7.1.
 ### Parameters
 
 * A parameter is a `let` binding: it cannot be reassigned, while its
-  contents are as writable as its type says. `var b: f64` makes a by-value
+  contents are as writable as its type allows. `var b: f64` makes a by-value
   parameter a reassignable local.
 * A parameter with no type is generic ([section 18](#18-generics-and-function-values)).
+* **`distinct`.** `out: distinct i64[:]` promises that no other argument
+  reaches any of the same storage for the duration of the call, even through
+  nested references or slices. Storing `out` into another argument's array
+  breaks this promise even temporarily. The compiler checks each call.
+  Where two arguments are the caller's own parameters, the caller must
+  declare one of them `distinct` as well. A `par for` or `simd for` body may then read
+  `src` beside the iteration's index while writing `out`
+  ([section 22](#22-threads)). Two parameters of different element types,
+  a `u8[:]` and an `i64[:]`, are two storages without it. The type must
+  hold a reference or slice.
 * A reference parameter, `n: i64&`, binds an lvalue of the pointee type
   without `&`. A slice parameter takes every array kind. A by-value
   non-fixed parameter, `xs: u8[>..]`, is constructed in the argument slot
@@ -3493,10 +3953,10 @@ fn main() {
 
 A function declares its results after `->`, several of them separated by
 commas. Several results are a calling convention, not a tuple type: a
-call in an ordinary value context yields the first, `let a, b = f();`
+call in a single-value context yields the first, `let a, b = f();`
 binds them all, `x, xs[i] = f();` assigns them to places that exist, and
-`return f()` forwards all of them. By convention a trailing `bool` or
-error value says whether the rest means anything.
+`return f()` forwards all of them. By convention, a trailing `bool` or error
+value indicates whether the other results are valid.
 
 ```goose
 fn divide(a: i64, b: i64) -> i64, bool {
@@ -3518,7 +3978,7 @@ fn main() {
 ```
 
 Only `return` and a call carry several values: a branch cannot end in
-`a, b`, so each branch returns on its own.
+`a, b`, so each branch returns directly.
 
 A result type may be left out where it can be inferred. It is then taken
 from the first `return` (or the body's final expression), the way an
@@ -3544,9 +4004,8 @@ exact match is chosen first, then a generic exact match, then a match that
 needs a coercion (array to slice, a literal fitting a type, implicit
 widening). A candidate's rank is its worst argument's rank, and ties are
 errors. A default does not count as an argument, so `f(a, b = 0)` beside
-`f(a)` makes every one-argument call ambiguous. Tag dispatch
-([section 9](#case-functions)) is tried only when no ordinary candidate
-matches. A candidate that converts an integer argument to a float comes
+`f(a)` makes every one-argument call ambiguous. Tag dispatch ([section 9](#case-functions)) is tried only when no regular
+overload matches. A candidate that converts an integer argument to a float comes
 last of all: `f(2)` calls `f(i32)` beside `f(f64)`, and `sqrt(n)` with an
 integer `n` is ambiguous between the two widths (write `sqrt(n as f64)`).
 The expected result type never selects an overload.
@@ -3613,14 +4072,22 @@ Spec §7.5.
 | `extern fn`, `extern fn … = "sym"` | a C function | [24](#24-calling-c-and-being-called-from-c) |
 | `export fn`, `export "sym" fn` | a Goose function callable from C | [24](#24-calling-c-and-being-called-from-c) |
 | `thread_fn` | a worker's entry point | [22](#22-threads) |
+| `coro fn` | a coroutine, whose name is also the type of its frame | [below](#coroutines) |
 | `checkfree fn` | no bounds check may remain in it | [15](#checkfree-fn) |
+| `abortfree fn` | nothing in it may abort | [15](#abortfree-fn) |
 | `inline fn` | inlined at every call, whatever its size | below |
 | `simd fn` | built once per instruction-set level | below |
 | `deprecated fn` | a call or a use as a value warns | below |
 
+After the results, `requires` states what every call must meet
+([section 15](#requires)), and `ensures` what is so when it returns
+([section 15](#ensures)). A result can have a name for that, `-> at: i64`,
+which only the clause uses.
+
 The qualifiers come in a fixed order: `deprecated` and its optional
-message first, then `export` or `extern`, then `checkfree`, `simd`,
-`inline`, `recursive`, and `fn` or `thread_fn`.
+message first, then `export` or `extern`, then `checkfree` or `abortfree`,
+`simd`, `inline`, `recursive`, and `fn` or `thread_fn`; `coro` comes directly
+before `fn`.
 
 `deprecated "use copy_from" fn copy_into(...)` keeps the old function and
 warns at a direct call and where the function is named as a value, except at
@@ -3639,10 +4106,11 @@ combined with `extern`, `export`, `simd`, `recursive` or `thread_fn`.
 instruction set and once more for each wider one it supports (AVX2 and
 AVX-512 on x86-64). At each call, the widest version the CPU has is
 chosen. It suits a function holding a hot loop the C compiler can
-vectorize: byte transforms, codecs, kernels over arrays. Every version
-computes exactly what the baseline does, so nothing about a program's
-output depends on it. A backend may ignore it, as the C backend does under
-compilers other than clang and under the in-process TinyCC backend.
+vectorize: byte transforms, codecs, kernels over arrays. Every version computes the exact same result as the baseline without changing
+the program's output. A backend may ignore it, as the C backend does under
+MSVC, on arm64 and under the in-process TinyCC backend. A function with a
+`simd for` in it has versions without being a `simd fn`
+([Parallel loops](#parallel-loops-par-for-and-simd-for)).
 The exception is `math`'s `mul_add(x, y, z)`: `x * y + z` rounded once
 where the code is built for FMA and twice where it is not. The AVX2 and
 AVX-512 versions round once, and the baseline rounds as its target does.
@@ -3664,17 +4132,215 @@ fn main() { print(checksum("goose"), " ", clamp01(1.5)); }
 16806 1.0
 ```
 
+### Coroutines
+
+*Experimental: the rules may still change. They are in full in
+[spec §7.16](goose_spec.md#716-coro-fn-coroutines-experimental), and
+[design/coroutines.md](design/coroutines.md) has what may be added.*
+
+A `coro fn` is a function that can stop at a `yield` and be continued from
+there later. It declares both the function and the type of its **frame** under
+the same name, where the frame is a fixed-size value holding its parameters
+and whatever the body needs to continue. The literal `squares { 4 }` makes a frame and
+runs nothing; `resume(frame)` runs the body to its next `yield`. There is
+no scheduler and no hidden allocation: a frame lives where the program puts
+it, and the program decides when to resume it.
+
+```goose
+// The squares below n, one for each resume.
+coro fn squares(n: i64) yield i64 {
+    for i in n { yield i * i; }
+}
+
+// Adds what each resume passes to a running total, until that is zero.
+coro fn total(start: i64) -> i64 yield i64 resume i64 {
+    var sum = start;
+    loop {
+        let step = yield sum;
+        if step == 0 { return sum; }
+        sum += step;
+    }
+}
+
+fn main() {
+    var g = squares { 4 };
+    loop {
+        let v, more = resume(g);
+        guard more else { break; }
+        print(v);
+    }
+    var t = total { 10 };
+    resume(t, 0);                 // The first resume starts the body: its value is not seen.
+    let a, m = resume(t, 5);
+    let b, k = resume(t, 0);
+    print(a, " ", k, " ", result(t), " ", t.start);
+}
+```
+
+```
+0
+1
+4
+9
+15 false 15 10
+```
+
+The header's clauses, each optional, come in this order:
+
+| Clause | Meaning |
+|---|---|
+| `-> R` | the results a `return` gives, read with `result(frame)` once the coroutine has finished |
+| `yield Y` | the type of what a `yield` hands to the resumer; left out, it is the type of the first yield's value, or nothing |
+| `resume X` | the type of what a resume passes in, which is the value of the `yield` expression it continues |
+
+`resume(f)`, or `resume(f, x)` for a coroutine with a resume type, gives
+the yielded value and a `bool`, or the `bool` alone where nothing is
+yielded: `true` if the body stopped at a yield, `false` if it returned.
+Resuming a finished coroutine aborts, and so does `result` of one that has
+not finished. Both are also written as members, `f.resume(x)` and
+`f.result()`.
+
+A frame is a struct in all but its declaration. Its fields are the
+parameters, given by the literal in order or by name, with defaults where
+the parameters have them; a `var` parameter is a field the frame's owner
+may write between resumes. It is stored in a variable, a field, an array
+or a pool, passed by reference, copied (the copy continues on its own from
+where the original stands) and compared with `==`. A frame whose
+parameters are flat is flat, so it can be a queue message or a
+`thread_spawn` argument. `print` shows a frame's parameters.
+
+**A yield's answers.** Where the resume type is an enum, a yield may list
+the variants it takes: `yield w as Ready` has the type of that variant, and
+`yield w as (Ready, Hangup)` is covered by a `match` over those two. A
+resume passing another variant aborts at that yield, and one written with a
+variant no yield of the coroutine takes is a compile error.
+
+**Calling a coroutine.** In the body of a coroutine, a call of another
+`coro fn` runs it to its end: its yields are the caller's, each resume of
+the caller continues it, and the call's value is its result. The callee's
+frame is part of the caller's, so the two must yield and be resumed with
+the same types, and a coroutine cannot call itself. Outside a coroutine a
+`coro fn` is not called, only started with its literal.
+
+```goose
+enum Wait { Readable, Timer { ticks: i64 } }
+enum Event { Ready, Timeout, Hangup }
+
+// A wait these two answers end.
+coro fn readable() -> bool resume Event {
+    match yield Wait.Readable as (Ready, Hangup) {
+        Ready => { return true; },
+        Hangup => { return false; },
+    }
+}
+
+coro fn pause(ticks: i64) resume Event {
+    yield (Wait.Timer { ticks: ticks }) as Timeout;
+}
+
+coro fn session(rounds: i64) -> i64 resume Event {
+    var got = 0;
+    for i in rounds {
+        guard readable() else { break; }
+        got += 1;
+        pause(2);
+    }
+    got
+}
+
+fn main() {
+    var s = session { 2 };
+    let answers = [Event.Ready, Event.Ready, Event.Timeout, Event.Hangup];
+    for a in answers {
+        let w, more = resume(s, a);
+        guard more else { break; }
+        match w {
+            Readable => { print("waits to read"); },
+            Timer t => { print("waits ", t.ticks, " ticks"); },
+        }
+    }
+    print(result(s));
+}
+```
+
+```
+waits to read
+waits 2 ticks
+waits to read
+1
+```
+
+**What a frame keeps.** A local named again after a yield is kept in the
+frame; the others are not. Everything kept is fixed-size, and the frame
+points at nothing of its own:
+
+* No array that grows, and nothing else of a size not fixed, is in scope
+  at a yield, and no such temporary is live in the yield's statement.
+  Declare scratch in a block that ends before the yield, or own the buffer
+  outside the coroutine and pass a reference to it.
+* A reference or slice kept across a yield leads to storage outside the
+  coroutine: what a reference parameter points at, a global, static data.
+  One into the coroutine's own locals or by-value parameters does not
+  cross; keep an index.
+* No `defer` is pending at a yield, and no linear value is held across one.
+  What a coroutine keeps across a wait it parks in a linear field of what
+  it works on, with `replace`, and takes out again after the yield
+  ([section 14](#linear-handles)).
+
+```goose
+coro fn lines(text: const u8[:]) yield const u8[:] {
+    var start = 0;
+    for ch, i in text {
+        if ch == '\n' {
+            yield text[start..i];      // A slice of the caller's text: it crosses.
+            start = i + 1;
+        }
+    }
+}
+```
+
+```goose
+coro fn scratch(n: i64) yield i64 {
+    var buf: u8[>..] = [];
+    buf.push('a');
+    yield n;                           // error
+    print(buf.len);
+}
+
+fn main() {
+    var s = scratch { 1 };
+    resume(s);
+}
+```
+
+**Where a yield stands.** `yield` takes the whole expression after it as
+its value, so inside a larger expression it is written in parentheses, as
+is a cast of its value: `(yield n) + 1`, `yield (n as i64)`. It stands
+where nothing the statement has already evaluated waits for it: as a
+statement, as the value of a `let`, of an assignment to a local or of a
+`return`, in a condition or a scrutinee, and as the left operand of an
+operator. Elsewhere (an argument, a field of a literal, an index, the right
+operand) take its value with a `let` first. Only the coroutine's own body
+yields: a nested function does not, and in this version neither does a
+block passed to a function.
+
+`yield` is a keyword only in the body of a `coro fn`, and `coro` only
+before `fn`. A `coro fn` is declared at top level, takes typed parameters,
+has no overloads (its name is a type), and is not `recursive`, `extern`,
+`export`, `inline` or `simd`. A `deprecated` one warns where it is started,
+by a literal or by another coroutine's call. Spec §7.16.
+
 ---
 
 ## 18. Generics and function values
 
 ### Type parameters
 
-An untyped parameter is generic. An explicit `<T>` says that two
-parameters must agree, or names a type no parameter carries. Everything is
-monomorphized: a generic body is typechecked only at an instantiation
-where every type is concrete, and errors are reported at the offending
-instantiation with the compile-time call chain that produced it. Type
+An untyped parameter is generic. Use an explicit `<T>` when two parameters
+must share the same type, or when a type parameter does not appear in the
+arguments. Everything is monomorphized: a generic body is typechecked only at
+an instantiation where every type is concrete, and errors are reported at the
+offending instantiation with the compile-time call chain that produced it. Type
 variables are never checked abstractly, so a generic body may do anything
 the concrete types allow, with no trait bounds.
 
@@ -3704,9 +4370,8 @@ comparison.
 
 Inside generic code, `.=` on a location that is not a reference assigns
 as `=` does. That lets generic code move whole values of a type parameter's
-type with `.=`. Where `T` is a reference type, `.=` moves the reference
-itself (where `=` would write through it); where `T` is a value, it is a
-plain assignment. The library's `swap_at` is written that way, so it swaps
+type with `.=`. Where `T` is a reference type, `.=` moves the reference itself (where `=`
+would write through it); where `T` is a value, it is a regular assignment. The library's `swap_at` is written that way, so it swaps
 the elements of an array of references, including relative ones, as it
 swaps those of any other array.
 
@@ -3732,9 +4397,8 @@ not runtime data. A function argument is a function name, a bound generic
 function parameter, or a block literal; the `: fn(…)` bound on the
 parameter is optional documentation. Every call of a function value is
 direct and inlinable, and a function value cannot escape: storing one,
-returning one, or putting one in data is a compile error. There are no
-closure objects and no function pointers, so a higher-order function
-compiles to exactly the loop it looks like.
+returning one, or putting one in data is a compile error. There are no closure objects and no function pointers, so a higher-order
+function compiles down to a normal loop.
 
 <!-- fragment -->
 ```goose
@@ -3823,7 +4487,7 @@ explicit signature, and the key restriction is:
 
 A growable or variable-size local holds a data stack from its declaration
 to the end of its block, and if one were in scope at a recursive call,
-every activation would need a stack of its own. So a recursive function
+every activation would need its own stack. A recursive function therefore
 owns no growable data across a recursive call, and what must outlive the
 call is owned outside the cycle and passed in: a reference, a slice, a
 pool, or a struct of references to several tables. Scratch declared in a
@@ -3831,7 +4495,7 @@ block that ends *before* the call is not affected by this rule. The same
 rule applies to the temporaries of the calling statement: at a call into
 the cycle, no non-fixed temporary may be live, which rules out a `str(…)`
 as an argument of the call, or the call inside a `print`. Recursion depth
-then uses only native stack, and exhausting it is a clean abort.
+then uses only native stack, and exhausting it aborts with an error message.
 
 ```goose
 struct Node { key: i32, left: Node&<u32>?, right: Node&<u32>? }
@@ -3937,16 +4601,15 @@ Spec §7.8.
 There is no exception mechanism and no `Result` type, and no required
 error convention. For a call with two outcomes, a trailing `bool` is
 enough; for "found or not", a `T?`, which copies nothing because it is a
-reference into the input. Both are ordinary return values
-([section 17](#results)). The third idiom is for a failure deep inside
-nested calls that should be handled in one place.
+reference into the input. Both are regular return values ([section 17](#results)). The third idiom is
+for a failure deep inside nested calls that should be handled in one place.
 
 ### `return … from`
 
 `return E from f` returns `E` as the result of the innermost active call
-of `f`, unwinding every frame in between. The functions in between keep
-their plain signatures: they take no error parameter and need no `?` on
-each call or any other code to propagate the error.
+of `f`, unwinding every frame in between. Intermediate functions keep their
+normal signatures: they take no error parameter and need no `?` on each call
+or any other code to propagate the error.
 
 ```goose
 struct User { name: u8[..16], age: i32 }
@@ -3991,15 +4654,17 @@ error: line 1: bad age
 * **It is checked statically.** Every call of a function containing
   `return … from load` must lie within a call of `load`, which the
   whole-program compiler verifies in call-graph order, so no such return
-  goes uncaught at run time.
-* **It is a hidden discriminant, not an unwinder.** Each frame on the
-  path checks a flag after the call and returns at once in the propagate
-  case; normal epilogues run, so every data stack restores itself. There
-  are no tables and no destructors; the only code that runs on the way is
-  the `defer` bodies of the blocks being left ([section 16](#defer)).
-* **The value lands where `load`'s caller wanted it.** `str(…)` builds the
-  message directly at `load`'s return destination, bypassing the frames
-  being unwound.
+  goes uncaught at run time. A worker is not within the calls around its
+  `thread_spawn`.
+* **Each frame checks a hidden discriminant** instead of unwinding the stack.
+  After a call, each frame on the path checks a flag and returns immediately
+  when propagating; normal epilogues run, so every data stack restores itself.
+  There are no unwind tables and no destructors; the only code that runs on
+  the way out is the `defer` bodies of the exited blocks
+  ([section 16](#defer)).
+* **The value is built directly in `load`'s return slot.** `str(…)` writes
+  the message straight into `load`'s destination, bypassing the unwound
+  frames.
 * `f` is resolved where the returning function is written: as a nested
   function in scope, otherwise as the name's overload set, and
   `from ns::parse` names the namespace explicitly. An unrelated function
@@ -4020,6 +4685,75 @@ as a `defer` ([stdlib.md](stdlib.md#exception)). Spec §7.9.
 `abort(msg)` aborts with a message; `exit(code)` ends the program with an
 exit code. The last two never return, which the checker uses
 ([section 16](#functions-that-never-return)). None of them is catchable.
+An `assert` on a function's arguments is better a `requires` clause
+([section 15](#requires)), which is judged at each call.
+Spec §9.3.
+
+### Checks that can only fail
+
+A check that fails every time it runs is a mistake, and the compiler reports
+it where it can see it:
+
+```goose
+fn last(xs: i64[:]) -> i64 { xs[xs.len] }       // error: never `xs.len < xs.len`
+fn main() { let xs = [1, 2, 3]; print(last(xs[..])); }
+```
+
+```goose
+fn average(xs: i64[:]) -> i64 {
+    var total = 0;
+    for x in xs { total += x; }
+    if xs.len == 0 { return total / xs.len; }   // error: `xs.len` is always 0 here
+    total / xs.len
+}
+fn main() { let xs = [1, 2, 3]; print(average(xs[..])); }
+```
+
+This covers indexing, slicing, conversion to an index type, division and `%`,
+growing a limited array past its capacity, popping or resizing below empty,
+`assert`, and calls that break a `requires` clause. The error says what is
+never so and, where constants decide it, their values:
+
+```
+this index can only fail: `i + 1 < xs.len` is never so at this point (i + 1 is 4, xs.len is 3)
+```
+
+The compiler checks each specialization with its own constants. At a call
+it can use an [`ensures`](#ensures) clause and sometimes work out what a
+simple integer helper returns even without one. When checking the body
+of `share` below, it knows that `none()` returns zero. It assumes no
+particular value for the ordinary parameter `n`, even though the only call
+passes zero.
+
+```goose
+fn none() -> i64 { 0 }
+fn share(n: i64) -> i64 {
+    if n > 0 { return n / none(); }     // error: the divisor is zero
+    0
+}
+fn main() { print(share(0)); }
+```
+
+Guard the value at the point of use. For example, if an empty group means
+each share is zero, check the group size before dividing.
+
+```goose
+fn none() -> i64 { 0 }
+fn share(n: i64) -> i64 {
+    let size = none();
+    if size == 0 { return 0; }
+    n / size
+}
+fn main() { print(share(12)); }
+```
+
+```
+0
+```
+
+The compiler skips branches it can rule out. A generic's instance for a
+length of 0 or 1 can also keep a run-time check in code it may never reach.
+To end a program on purpose, write `abort(msg)` or `assert(false)`.
 Spec §9.3.
 
 ---
@@ -4050,8 +4784,8 @@ or a git repository at a tag or commit (`"owner/repo@v1"` on GitHub,
 once. Only the root file declares packages. The same line in any other
 file, including a library's own files, is a *requirement* that the root
 must satisfy, so a program's dependencies are flat, pinned and in one
-place. [packages.md](packages.md) has the full details, including a
-program's own C and how to make a package.
+place. [packages.md](packages.md) has the full details, including adding custom C code
+and creating packages.
 
 ### Namespaces
 
@@ -4089,9 +4823,9 @@ that of the first namespace in this order that declares the name at all.
 Sets never merge across namespaces, so a namespaced `hash` overload reaches
 the global ones as `::hash(x)`. A UFCS call looks in the namespace of its
 receiver's struct or enum type first, past the lexical scopes, where that
-namespace declares the name. So `p.norm1()` finds `geo::norm1` for a
-`geo::Pt` from any namespace, even one with a `norm1` of its own, and so
-does a generic body's `x.norm1()`; a plain call `norm1(p)` does not. The
+namespace declares the name. So `p.norm1()` finds `geo::norm1` for a `geo::Pt` from any namespace, even one
+that defines its own `norm1`, and so does a generic body's `x.norm1()`; a
+regular call `norm1(p)` does not. The
 `format` hook follows the type too: `print(p)` finds `geo::format` for a
 `geo::Pt` from anywhere. A global
 variable and functions may share a name, since a call resolves past
@@ -4111,10 +4845,11 @@ declares. Errors and `--dump` name the target: `goose_gfx2d::Sprite`.
 Globals are initialized before `main`, in declaration order within a
 file, with imported files first. So an initializer may use a global from a
 module the file imports, and may call functions. It is an error to name a
-global before its initializer has run, whether in an earlier initializer
-or in a function that such an initializer calls. Converting into an index
-type of a global array, or a `from_bytes` verifying one, reads that
-array's length, so it counts as naming the array. The whole program runs
+global before its initializer has run, whether in an earlier initializer,
+in a function that such an initializer calls, or in a worker it spawns.
+Converting into an index type of a global array, or a `from_bytes`
+verifying one, reads that array's length, so it counts as naming the
+array. The whole program runs
 inside an implicit outermost scope that owns the globals: they are the
 outermost roots for the lifetime rules. A global growable array owns the
 bottom of a data stack for the program's life, which makes it a natural
@@ -4178,7 +4913,10 @@ the builtin, as a local hides any function. Spec §12,
 
 ## 22. Threads
 
-There is no shared mutable memory. A worker is declared `thread_fn`, and
+Between programs there is no shared mutable memory; within one, a loop
+marked `par for` runs its independent iterations on a pool of threads over
+the program's own memory, under rules the compiler checks
+([Parallel loops](#parallel-loops-par-for-and-simd-for) below). A worker is declared `thread_fn`, and
 the compiler compiles it and everything it calls as a **separate program**
 with its own data stacks and its own copies of the globals it uses. Those
 copies are taken from the spawning program at the moment of the spawn. A
@@ -4201,9 +4939,8 @@ locks, atomics or memory orderings.
 
 Values cross between programs through **typed queues**, one per type.
 Whatever crosses, including a worker's arguments, must be **flat**: it
-holds no references or slices at any depth. This is cheap because a flat
-Goose value is contiguous, so a job or a result carries real data,
-including its variable-size parts, as a single copy. A `thread_fn`'s
+holds no references or slices at any depth. This is cheap because a flat Goose value is contiguous, so a job or result can
+include bulk data, including its variable-size parts, as a single copy. A `thread_fn`'s
 parameters have no defaults.
 
 The queue is the one for the type the value has: a variant literal such as
@@ -4286,13 +5023,162 @@ program. A worker that a contained worker starts with `thread_spawn` is
 not contained. Files and other resources opened through `extern fn` stay
 open. Spec §11.2.
 
+### Parallel loops: `par for` and `simd for`
+
+A `for` whose iterations do not depend on one another can say so, and the
+compiler checks the claim and runs the iterations side by side:
+
+* `simd for i in n { ... }` runs them on the calling thread, a vector
+  register of iterations at a time. The compiler turns the body into SIMD
+  code itself, its `if`s, inner loops and calls included.
+* `par for i in n { ... }` runs them on the program's thread pool, in
+  contiguous runs, one per thread; the calling thread takes one too.
+* `par simd for i in n { ... }` does both: runs on threads, lanes within
+  each run.
+
+Every form of `for` takes the qualifiers. The qualifiers are permissions.
+`goose run` runs iterations on the calling thread without vectorization.
+`GOOSE_THREADS=1` keeps native loops on the calling thread and still
+allows SIMD. Float reductions keep their fixed grouping in either case.
+
+```goose
+import std;
+
+// Element by element, on lanes within threads. y is ys[i]: this iteration's.
+fn saxpy(ys: distinct f32[:], xs: const f32[:], a: f32) {
+    assert(xs.len == ys.len);
+    par simd for &y, i in ys { y = a * xs[i] + y; }
+}
+
+// A body with a loop of its own, which runs a different number of times
+// for each element.
+fn collatz(steps: i32[:]) {
+    simd for &s, i in steps {
+        var n = i + 1;
+        var k: i32 = 0;
+        while n != 1 {
+            if n % 2 == 0 { n /= 2; } else { n = 3 * n + 1; }
+            k += 1;
+        }
+        s = k;
+    }
+}
+
+// Keep the values above a threshold: each iteration fills its own chunk of
+// the output and reports how many, and the caller compacts.
+fn filter(vals: const i64[:], keep: distinct i64[:], counts: distinct i64[:], threshold: i64) {
+    assert(keep.len == vals.len);
+    par for k in counts.len {
+        let dst = keep.chunk(k, counts.len);     // this iteration's run of keep
+        var n = 0;
+        for v in vals.chunk(k, counts.len) { if v > threshold { dst[n] = v; n++; } }
+        counts[k] = n;                           // one element per iteration
+    }
+}
+
+// A float reduction: `reduce var` accepts a fixed order of accumulation
+// that is not the loop's, the same on every machine and thread count.
+fn mean(xs: const f64[:]) -> f64 {
+    reduce var total = 0.0;
+    par simd for x in xs { total += x; }
+    return total / xs.len;
+}
+
+fn main() {
+    var xs: f32[>..] = [1.0, 2.0, 3.0, 4.0];
+    var ys: f32[>..] = [1.0, 1.0, 1.0, 1.0];
+    saxpy(ys, xs, 2.0);
+    print(ys);
+
+    var steps: i32[>..] = [];
+    steps.resize(10, 0);
+    collatz(steps);
+    print(steps);
+
+    var vals: i64[>..] = [];
+    for i in 12 { vals.push((i * 7) % 11); }
+    var keep: i64[>..] = [];
+    keep.resize(vals.len, 0);
+    var counts: i64[>..] = [0, 0, 0, 0];
+    filter(vals, keep, counts, 5);
+    var kept: i64[>..] = [];
+    for n, k in counts { kept.append(keep.chunk(k, counts.len)[..n]); }
+    print(vals, " -> ", kept);
+
+    let fs: f64[] = [0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 0.0, 36.0];
+    print(mean(fs));
+}
+```
+```
+[3.0, 5.0, 7.0, 9.0]
+[0, 1, 7, 2, 5, 8, 16, 3, 19, 6]
+[0, 7, 3, 10, 6, 2, 9, 5, 1, 8, 4, 0] -> [7, 10, 6, 9, 8]
+11.375
+```
+
+What makes iterations independent, with `i` the loop variable:
+
+* Everything the body captures, the enclosing function's variables and the
+  globals, is read-only in it, and in the functions it calls.
+* An iteration writes what it owns: the element a `for &x` binds, the
+  element `a[i]` of a captured array at the iteration's own index, a chunk
+  `a.chunk(i, n)` or `a.chunk_at(bounds, i)` of one
+  ([section 5](#5-the-array-family)), what lies inside those, and its own
+  locals. `a[i + 1]` is not owned, and the compiler says so where you
+  write to it.
+* An array the iterations write is read only at the iteration's index.
+  Two parameters of one element type might be the same array, so a
+  function that writes one and reads the other declares one of them
+  `distinct` ([Parameters](#parameters)), which every call is then
+  checked for. Two of different element types are two arrays, unless one
+  type holds values of the other (a `Rec[:]` beside an `i64[:]`, where a
+  `Rec` has an `i64` array in it) or one of them may be a `bytes_of` view,
+  which is the bytes of an array of any type.
+* A marked loop inside another is checked with its own index and as part
+  of the outer loop's body: it writes at its index only into what an
+  iteration of the outer loop owns, such as a chunk taken ahead of it
+  (`let row = out.chunk(j, h);`), the outer loop's `for &row` element or
+  `grid[j][i]`, and a reduction of its own on a variable from outside both
+  is the outer loop's too.
+* A captured `var` may be accumulated: an integer with `+=`, `-=`, `*=`,
+  `&=`, `|=`, `^=`, `++` or `--`, exactly; a float only if it is declared
+  `reduce var`, with `+=`, `-=` or `*=`, in a fixed order that is the same
+  everywhere but is not the loop's; and either as `x = min(x, e)` or
+  `x = max(x, e)`.
+* The body and what it calls do not print, use a queue, start or wait for
+  a worker, exit, or call an `extern fn` that is not declared `pure`
+  ([section 24](#24-calling-c-and-being-called-from-c)), and keep only
+  fixed-size locals. `assert` and the checks that abort are allowed.
+* No `return`, and no `break` out of the marked loop; `continue` ends the
+  iteration. Loops written inside the body break and continue as usual.
+* In a `simd for` body every call of a Goose function is inlined, and one
+  that cannot be is rejected: a `recursive` function, a `simd fn`, a call
+  dispatched over an enum's variants.
+
+`simd` costs nothing to enter and suits a loop of any size. It runs at the
+widest vector width the CPU has: a function with a `simd for` in it is
+built once per instruction set (SSE2, AVX2 and AVX-512 on x86-64), and
+each call picks, as for a [`simd fn`](#17-functions). `goose build --simd`
+narrows that to one instruction set, or to one and those above it
+([command line](command_line.md)). `par` hands work to
+other threads, which costs microseconds, so it is for a loop with a
+millisecond or more of work in it: the frame's worth of pixels, the scan
+of a million rows, the step of a simulation. The row, the inner loop and
+the loop of a few thousand additions are `simd` or plain, and lose nothing
+by it. A `par for` reached from inside another runs in place.
+
+[Parallel loops](parallel_loops.md) is the guide to all of this: what the
+compiler makes of a `simd for` body, what is fast, what to expect from
+different CPUs and C compilers, `goose --simd-report`, the thread pool and
+partitions, and a dozen programs that show the range. Spec §11.3.
+
 ---
 
 ## 23. Serialization
 
-A structure whose links are self-relative offsets means the same wherever
-it sits in memory, so saving it is a write of its bytes and loading it is
-a read. Three builtins do this for any array:
+When a structure's links are self-relative offsets, its bytes are valid at any
+memory address, so saving is a single write and loading is a single read.
+These builtins handle serialization for any array:
 
 | Builtin | Meaning |
 |---|---|
@@ -4300,14 +5186,14 @@ a read. Three builtins do this for any array:
 | `bytes_of(a) -> const u8[:]` | the element region alone, as a read-only view: nothing copied |
 | `from_bytes<T[>..]>(b: u8[:]) -> T[>..], bool` | a **verified** array from an untrusted image; `false` and an empty array if it is not one |
 
-Bytes arriving from outside the program are the only place a reference
-could enter without the compiler having proved it, so `from_bytes`
-verifies them before they become a value. It checks the framing, every
-tag, every length, that varints are canonical, and that every link lands
-on an element start of that same image. A corrupt or hostile file gives
-`false`, never a wild reference. What it verifies is *safety*, not
-integrity: edited data bytes still describe a well-formed structure, and
-adding a checksum is up to the program.
+Bytes arriving from outside the program are the only place a reference could
+enter without the compiler having proved it, so `from_bytes` verifies them
+before constructing a value. It checks the framing, every tag, every length,
+canonical varint encoding, and that every link points to the start of an
+element within that same image. On corrupt or hostile input, it returns
+`false` instead of producing a bad reference. This verifies *safety*, not data
+integrity: edited payload bytes still describe a well-formed structure, so use
+a checksum if you need tamper detection.
 
 ```goose
 struct Node { word: u8[..8], count: i32, left: Node&<u32>?, right: Node&<u32>? }
@@ -4356,14 +5242,14 @@ true 6 nodes, 'the' x3, 126 bytes
 false 0
 ```
 
-What comes back is an ordinary array: it can be indexed and grown, and
-references into it are ordinary references. `from_bytes` also builds
+The returned value is a regular array: you can index it, grow it, and take
+normal references into it. `from_bytes` also builds
 `T[>..<]` and the `T[]` family, except a `T[>..<]` whose elements hold
 relative references: a shrink of the result would free what its own links
 still name. It checks an array of index types against its array. Links into a *field* of an element, and `in pool` links, are
 not serializable. A `bytes_of` view is never writable, since bytes written
 through it would be links the checker never proved. The byte contract is in
-`docs/design/serialization.md`. Spec §3.9, §9.4, §12.
+[implementation §6.9](implementation.md#69-generated-walkers). Spec §3.9, §9.4, §12.
 
 ---
 
@@ -4388,7 +5274,7 @@ extern fn stats_of(xs: i32[:], out: Stats&);    // a struct filled through a poi
 extern fn c_version(out: u8[>..]&);             // a builder C appends to
 ```
 
-What may cross is exactly what has a plain C shape:
+Only types with a direct C representation may cross the boundary:
 
 * the integer and float scalars and `bool`;
 * any flat fixed-size value (structs, fixed and static-capacity arrays,
@@ -4400,9 +5286,17 @@ What may cross is exactly what has a plain C shape:
 
 Results are one scalar or flat fixed-size value, or nothing. Everything
 else (`varint`s, references inside structs, variable or resizable values
-by value, optionals) is rejected at the declaration. A parameter is as
-writable as its type says, so a read-only argument needs it declared
-`const`. C must not keep a borrowed argument beyond the call. The
+by value, optionals) is rejected at the declaration. `extern pure fn`
+declares that the C function has no effect but its result: it writes
+nothing it is handed and nothing global, and does no input or output. The
+compiler takes the declarer's word for it. That word lets the iterations of
+a `par for` call it ([section 22](#22-threads)), lets the C compiler merge
+two equal calls or move one out of a loop, and keeps what the compiler knows
+of the lengths of the arrays it is handed; `math`'s functions are declared
+this way. `pure` goes directly before `fn` and is a
+name everywhere else. A parameter is as writable as its type allows, so a
+read-only argument needs it declared `const`. C must not keep a borrowed
+argument beyond the call. The
 program's own C goes in a sidecar `foo.build` beside `foo.goose`
 (`c_sources = ["impl.c"];`). A program run in-process (`goose run`) links
 only against the compiler itself, which supplies the C99 `<math.h>`
@@ -4416,9 +5310,8 @@ or by `--include header.h` can use Goose's generated types directly; see
 ### `extern "lib" { … }`: a shared library, bound by name
 
 An `extern` block names a shared library and declares functions bound
-from it when the program starts, with no C to compile or link. The
-program opens the library and looks the symbols up; a missing library or
-symbol is a runtime error that says which name was tried. A member is an
+from it when the program starts, with no C to compile or link. The program opens the library and looks the symbols up; a missing library or
+symbol triggers a runtime error reporting the name that failed. A member is an
 `extern fn` written without the `extern` keyword; its string after `=`,
 if any, is its C symbol.
 
@@ -4476,7 +5369,7 @@ prototype in terms of Goose's shapes:
   ```
 
 * **Structs** cross in Goose's packed layout, which matches C's only when
-  the fields already sit where C would place them. `SDL_Rect { int x, y, w,
+  the fields already align with C's layout. `SDL_Rect { int x, y, w,
   h }` matches `struct Rect { x: i32, y: i32, w: i32, h: i32 }`. A `u8`
   before an `i32` needs `pad 3` written where C pads, and a struct whose
   size C rounds up, such as `{ a: i32, b: u8 }`, needs `pad 3` at the end
@@ -4508,10 +5401,11 @@ runs under the in-process backend with no C toolchain installed. Spec
 C wrapper under the function's name, or the string given. The function
 must be top-level and non-generic, with explicit parameter types and at
 most one typed result. Defaults, `return … from`, pool parameters and
-builders are not supported at the boundary. Scalars and flat fixed-size
-values are returned by value, and a `const u8[:]` result comes back as a
-pointer plus an extra `int64_t *` length parameter (the bytes are not
-NUL-terminated).
+builders are not supported at the boundary, and neither is calling a
+function whose `return … from` would leave the export. Scalars and flat
+fixed-size values are returned by value, and a `const u8[:]` result comes
+back as a pointer plus an extra `int64_t *` length parameter (the bytes are
+not NUL-terminated).
 
 ```goose
 export fn hello_world() -> const u8[:] { return "Hello, world!" }
@@ -4525,7 +5419,7 @@ Hello, world! 42
 ```
 
 `goose --standalone --header hello.h -o hello.c hello.goose` builds the C
-for a C host. The C has no `main` of its own, and comes with a header
+for a C host. The generated C has no `main` function, and comes with a header
 declaring `goose_init(argc, argv)`, which the host calls once before
 anything else. That function sets up the runtime and the globals and runs
 the Goose `main`, if there is one, so `main` is where a library keeps its
@@ -4561,6 +5455,7 @@ standard library, written in Goose under `stdlib/` and documented in
 | `copy(x) -> T` | a fresh copy of the stored value `x` names | [4](#copies-are-visible) |
 | `default<T>() -> T` | the value a fixed-size `T` has before anything is written to it, declared defaults applied | [8](#field-defaults) |
 | `take(place) -> T`, `replace(place, v) -> T` | the linear value a place holds, leaving it empty or holding `v` | [14](#linear-handles) |
+| `resume(frame) -> Y, bool`, `resume(frame, x) -> Y, bool`, `result(frame) -> R` | run a coroutine to its next yield or its end; what a finished one returned | [17](#coroutines) |
 | `hardware_threads()`, `thread_spawn(worker, args…)`, `thread_spawn_contained(worker, args…)`, `thread_wait(id)`, `thread_wait(id, msg)` | workers | [22](#22-threads) |
 | `qput(v)`, `qget<T>()`, `qpoll<T>()`, `qlimit<T>(n)` | the typed queues | [22](#22-threads) |
 | `to_bytes(a)`, `to_bytes(a, out)`, `bytes_of(a)`, `from_bytes<T[>..]>(b)` | serialization | [23](#23-serialization) |
@@ -4568,8 +5463,8 @@ standard library, written in Goose under `stdlib/` and documented in
 | `src_file()`, `src_line()` | the call's file name and line; a default reports the call that omitted it | [21](#src_file-and-src_line) |
 
 The array members, `.len`, `.cap`, `.push`, `.append`, `.pop`, `.pop_n`,
-`.resize`, `.clear`, `.index_of`, `.range_index`, `.check_length`, `.move_from` are in
-[section 5](#members). The stdlib pool APIs and deprecated builtin operations
+`.resize`, `.clear`, `.index_of`, `.range_index`, `.check_length`, `.move_from`,
+`.chunk`, `.chunk_at` are in [section 5](#members). The stdlib pool APIs and deprecated builtin operations
 `.alloc_index`, `.alloc_ref`, `.free`, `.alloc_slice`, `.realloc_slice`,
 `.free_slice` are in [section 14](#14-reusable-pools).
 Spec §12.
@@ -4583,14 +5478,18 @@ recursive let var extern const pad reusable if else while for in loop
 block guard defer match return break continue as true false null self bool
 varint i8 i16 i32 i64 u8 u16 u32 u64 f32 f64`.
 
-**Contextual keywords**, which are ordinary names everywhere else: `from`
+**Contextual keywords**, which are regular identifiers everywhere else: `from`
 (after a `return` value), `upto` (after an unsigned type in a type),
-`inline`, `checkfree` and `trusted` (before `fn`, `recursive`, `simd` or
+`inline`, `checkfree`, `abortfree` and `trusted` (before `fn`, `recursive`, `simd` or
 `thread_fn`), `deprecated` (before the other function qualifiers, optionally
-followed by a string), `linear` (before a type), `fields`, `variants` and
+followed by a string), `linear` (before a type), `distinct` (before a
+parameter's type), `reduce` (before `var`), `fields`, `variants` and
 `types` (in a `const for` header),
 `has_default`, `same` and `holds_linear` (in a `const if` or `const assert`
-condition), `assert` (after `const`).
+condition), `assert` (after `const`), `requires` and `ensures` (after a
+function's results), `coro` (before `fn`), and in a
+`coro fn`: `yield` and `resume` (after the header's results), and `yield`
+(in the body).
 
 **Operators**, tightest first; the precedence is Rust's:
 
@@ -4645,7 +5544,7 @@ Spec §6.1, Appendix D.
 * **Named constant**: an untyped `let` or `const` global with a constant
   initializer, used as a literal is. §2.
 * **Narrowing**: the region after an `if`, `while`, `guard` or `assert`
-  in which an optional is a plain reference. §10.
+  in which an optional is a non-null reference. §10.
 * **Pool**: storage for linked or independently reused data. The stdlib's
   `slot_pool` and `slice_pool` bundle a grow-only array with reuse metadata;
   the language's `reusable` modifiers are deprecated. §11, §14.
@@ -4657,8 +5556,8 @@ Spec §6.1, Appendix D.
   iterated but not indexed, and sliced only from its start or a loop's
   cursor. §5, §7.
 * **Slot**: a location with a declared type (a field, an element, a
-  global, an annotated variable), which says whether what it holds may be
-  read-only. §12.
+  global, an annotated variable), whose type determines whether its contents
+  may be read-only. §12.
 * **Temporary**: a value that lasts for the rest of its statement: a
   literal, a call's result, a `copy`, a control construct's value. §12.
 * **Transparent**: the property of a reference that it behaves as its

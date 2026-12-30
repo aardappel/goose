@@ -16,8 +16,6 @@ fn links() {
 // Aliases name a variant type too, through another alias and with const,
 // and a value of such an alias passes to a generic variant parameter.
 enum Item<T> { Some { value: T }, None }
-type Payload = Item<i64>.Some;
-type AnotherPayload = Payload;
 type ConstPayload = const Item<i64>.Some;
 
 fn value<T>(p: Item<T>.Some) -> T { p.value }
@@ -28,6 +26,10 @@ fn payloads() {
     let c: Item<i64>.Some = Item<i64>.Some { value: 11 };
     print(value(a), value(b), value(c));
 }
+
+type AnotherPayload = MidPayload;
+type MidPayload = Payload;
+type Payload = Item<i64>.Some;
 
 fn main() {
     links();

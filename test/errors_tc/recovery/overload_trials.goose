@@ -3,7 +3,7 @@
 // A call's candidate is tried with the callee's own type parameters kept
 // from enclosing bindings, and with nothing recorded of how literals
 // adapt; an error in the trial leaves both as they were for the roots
-// after it (docs/design/language_server.md §5 D2): id's T is still found,
+// after it (docs/implementation.md §3.1): id's T is still found,
 // and narrow's literal argument is still checked against the u8 its
 // parameter becomes (§7.7).
 enum E { A { n: i64 }, B }

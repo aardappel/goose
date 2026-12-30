@@ -106,6 +106,19 @@ test('""" strings are raw, span lines, and code resumes after them', async () =>
     assert.ok(has(lines[3], 'after', 'entity.name.function'));
 });
 
+test('GLSL in raw triple-quoted strings is highlighted', async () => {
+    const lines = await tokenize('let s = """\n    layout(location = 0) out vec4 result;\n    void main() {\n        float x = 1.0;\n    }\n    """; fn after() {}');
+    assert.ok(has(lines[1], 'layout', 'storage.modifier.glsl'));
+    assert.ok(has(lines[1], 'vec4', 'storage.type.glsl'));
+    assert.ok(has(lines[2], 'void', 'storage.type.glsl'));
+    assert.ok(has(lines[2], 'main', 'entity.name.function.glsl'));
+    assert.ok(has(lines[3], 'float', 'storage.type.glsl'));
+    assert.ok(has(lines[5], 'after', 'entity.name.function.goose'));
+    assert.ok(lines[1].every(token => token.scopes.includes('string.quoted.triple.goose')));
+    const [plain] = await tokenize('let s = """\n    float twice(float x) { return x * 2.0; }\n    """;');
+    assert.ok(!plain.some(token => token.scopes.includes('meta.embedded.block.glsl')));
+});
+
 test('unterminated strings stop at the newline', async () => {
     const [, line] = await tokenize('"unterminated\nfn next() {}');
     assert.ok(has(line, 'next', 'entity.name.function'));

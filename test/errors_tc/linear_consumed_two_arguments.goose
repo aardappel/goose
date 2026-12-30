@@ -1,7 +1,7 @@
 // error: h was consumed
 // error: and holds nothing here
 // Two arguments of one call each run a block that releases h: the second
-// finds it consumed by the first (docs/design/ownership.md 4.4).
+// finds it consumed by the first (§5.5).
 import slot_pool;
 struct Node { v: i64 }
 var pool = slot_pool<Node> {};

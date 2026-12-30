@@ -1,7 +1,8 @@
-// error: storing a reference that may point into a grow-shrink array, as <recursive result> may
+// error: references may only be passed down, not stored, inside a recursive cycle
 // m is a holder read out of an element of frags, which may be stored
-// (§5.2), or a back edge's holder result, which may only be passed down
-// (§7.8): what m holds may be either, so it is not stored.
+// (§5.2), or a back edge's holder result, which holds a view of this
+// activation's local and may only be passed down (§7.8): what m holds may be
+// either, so it is not stored.
 struct Fragment { text: const u8[:] }
 var frags: Fragment[>..<] = [];
 recursive fn pass(h: Fragment, n: i64, c: bool) -> Fragment {

@@ -10,13 +10,22 @@ fn early(x: i64) -> i64 {
         _ => return 5
     }
 }
-fn double(x: i64) -> i64 { x * 2 }
+fn from::twice(x: i64) -> i64 {
+    apply(x * 2) { from => return (from) from from::twice; }
+    return 0;
+}
+fn double(x: i64) -> i64 { return (from::twice(x)); }
 fn skip(x: i64) {
     match x {
         1 => print(1),
         _ => return
     }
     print(2);
+}
+fn leave_void() {
+    loop {
+        match 1 { _ => break return }
+    }
 }
 fn leave(x: i64) -> i64 {
     var n = 0;
@@ -46,6 +55,7 @@ fn main() {
     }
     for i in (block { break 19; })..(block { break 21; }) { print(i); }
     if (Box { 22 }).value == 22 { print(22); }
+    if match 1 { 1 => Box { 23 }.value == 23, _ => apply(0) { it != 0 } } { print(23); }
     print(early(1), " ", early(2), " ", (0x10).double());
     var k = 0;
     loop {
@@ -58,5 +68,6 @@ fn main() {
     print(k);
     skip(1);
     skip(3);
+    leave_void();
     print(leave(5));
 }

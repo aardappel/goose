@@ -10,6 +10,7 @@
 // before a closing bracket, and a parse to the same dump and documentation.
 // Format is pure, so the language server can call it as well.
 #pragma once
+#include <cerrno>
 
 namespace goose {
 
@@ -76,9 +77,14 @@ inline int Closes(const Item &it) {
 // A `{` that opens a block, not a list.
 inline bool IsBlockCurly(const Item &it) { return IsTok(it, T_LCURLY) && !(it.roles & R_LIST); }
 
+// A prefix operator spelled as a word: the `yield` of a coroutine, which is
+// a name to the lexer. A space follows it, as one follows `return`.
+inline bool PrefixWord(const Item &t) { return IsTok(t, T_IDENT) && (t.roles & R_UNARY); }
+
 // What may end an operand: a name, a literal, a closing bracket, a type's
 // suffix. A `(`, `[` or `<` after one belongs to it.
 inline bool OperandEnd(const Item &t) {
+    if (PrefixWord(t)) return false;
     switch (t.tok) {
         case T_IDENT: case T_INTLIT: case T_FLTLIT: case T_STRLIT:
         case T_TRUE: case T_FALSE: case T_NULLLIT: case T_SELF:
@@ -102,7 +108,7 @@ inline int Space(const Item &a, const Item &b) {
         default: break;
     }
     if (b.roles & (R_TYPE_POSTFIX | R_ANGLE_CLOSE | R_GLUE_LEFT | R_GLUE)) return 0;
-    if (a.roles & (R_GLUE | R_ANGLE_OPEN | R_UNARY)) return 0;
+    if ((a.roles & (R_GLUE | R_ANGLE_OPEN | R_UNARY)) && !PrefixWord(a)) return 0;
     switch (a.tok) {
         case T_LPAREN: case T_LBRACKET: case T_DOT: case T_COLONCOLON: return 0;
         default: break;
@@ -127,7 +133,7 @@ inline int Space(const Item &a, const Item &b) {
 inline bool Glues(string_view a, string_view b, string_view tail = {}) {
     auto s = cat(a, b, tail);
     try {
-        Lexer lx("", s.c_str());
+        Lexer lx("", s);
         if (lx.attr.data() != s.c_str() || lx.attr.size() != a.size()) return true;
         lx.Next();
         if (lx.attr.data() != s.c_str() + a.size() || lx.attr.size() != b.size()) return true;
@@ -216,7 +222,7 @@ inline vector<Item> Collect(const string &src, const vector<pair<const char *, u
             }
         }
     };
-    Lexer lex("", src.c_str());
+    Lexer lex("", src);
     for (;;) {
         gap(lex.prevend, lex.attr.data());
         if (lex.tok == T_EOF) break;
@@ -329,7 +335,7 @@ inline string Shift(string_view text, int delta, bool comment, int &applied) {
         // The value is the same, or the text stays as it was.
         try {
             auto before = string(text), after = s;
-            Lexer a("", before.c_str()), b("", after.c_str());
+            Lexer a("", before), b("", after);
             if (a.tok != T_STRLIT || b.tok != T_STRLIT || a.sval != b.sval ||
                 a.smultiline != b.smultiline || b.attr.size() != after.size())
                 return verbatim;
@@ -566,8 +572,11 @@ inline vector<OutLine> Lines(const vector<Item> &items, const unordered_map<int,
     return out;
 }
 
-// The formatted text of `src`, whose tokens carry `roles`.
-inline string Layout(const string &src, const vector<pair<const char *, uint8_t>> &roles) {
+// The formatted text of `src`, whose tokens carry `roles`. For range
+// formatting, record the source lines [first, last) of each output line,
+// grouping the lines of a multi-line token into one span.
+inline string Layout(const string &src, const vector<pair<const char *, uint8_t>> &roles,
+                     vector<pair<size_t, size_t>> *spans) {
     auto items = Collect(src, roles);
     auto out = Lines(items, {});
     // Tables, as gofmt lines them up: a run of consecutive lines that declare
@@ -631,8 +640,17 @@ inline string Layout(const string &src, const vector<pair<const char *, uint8_t>
         a = b;
     }
     string s;
+    if (spans) spans->clear();
+    size_t line = 0;
     for (size_t k = 0; k < out.size(); k++) {
         auto &l = out[k];
+        if (spans) {
+            line += (size_t)l.orignl;
+            if (l.blank) spans->push_back({ line - 1, line });
+            auto first = line;
+            line += (size_t)count(l.text.begin(), l.text.end(), '\n');
+            spans->push_back({ first, line + 1 });
+        }
         s.append((size_t)l.blank, '\n');
         s += l.text;
         if (!l.comment.empty()) {
@@ -654,7 +672,7 @@ struct CheckTok {
 
 // The tokens of `src`, and its comments with each of their lines trimmed.
 inline void LexForCheck(const string &src, vector<CheckTok> &toks, vector<string> &comments) {
-    Lexer lex("", src.c_str());
+    Lexer lex("", src);
     auto scan = [&](const char *b, const char *e) {
         for (auto p = b; p < e;) {
             if (p[0] == '/' && (p[1] == '/' || p[1] == '*')) {
@@ -695,23 +713,8 @@ inline void LexForCheck(const string &src, vector<CheckTok> &toks, vector<string
     }
 }
 
-// The dump and documentation of a single file's parse, or why it failed.
-inline bool ParseForCheck(const string &filename, const string &text, string &dump, string &docs,
-                          string &why) {
-    Ast ast;
-    ast.sink = [](const Diagnostic &) {};
-    ast.sources.emplace_back(filename, make_unique<string>(text));
-    try {
-        Parser p(ast, ast.sources[0].first, *ast.sources[0].second, 0);
-        p.ParseTop();
-    } catch (CompileError &e) {
-        why = e.msg;
-        return false;
-    }
-    if (!ast.errors.empty()) {
-        why = ast.errors[0].text;
-        return false;
-    }
+// The dump and documentation of a single file's parse.
+inline void DumpForCheck(Ast &ast, string &dump, string &docs) {
     ast.Dump(dump);
     string raw;
     DumpDocs(ast, raw);
@@ -724,17 +727,17 @@ inline bool ParseForCheck(const string &filename, const string &text, string &du
         Append(docs, l.substr(0, t == string_view::npos ? 0 : t + 1), "\n");
         pos = e + 1;
     }
-    return true;
 }
 
 // Why `out` is not `in` formatted, or "" where it is: the tokens differ
 // other than by a comma before a closing bracket, the comments differ
 // other than in whitespace, or the parse of `out` differs.
-inline string CheckSame(const string &in, const string &out, const string &filename) {
+inline string CheckSame(Ast &input, const string &out) {
+    auto &[filename, in] = input.sources[0];
     vector<CheckTok> a, b;
     vector<string> ca, cb;
     try {
-        LexForCheck(in, a, ca);
+        LexForCheck(*in, a, ca);
         LexForCheck(out, b, cb);
     } catch (CompileError &e) {
         return cat("the formatted text does not lex: ", e.msg);
@@ -756,11 +759,20 @@ inline string CheckSame(const string &in, const string &out, const string &filen
         return cat("the formatted text's tokens differ from the input's at its line ", line);
     }
     if (ca != cb) return "the formatted text's comments differ from the input's";
-    string dumpa, docsa, dumpb, docsb, why;
-    if (!ParseForCheck(filename, in, dumpa, docsa, why))
-        return cat("the input does not parse again: ", why);
-    if (!ParseForCheck(filename, out, dumpb, docsb, why))
-        return cat("the formatted text does not parse: ", why);
+    Ast formatted;
+    formatted.sink = [](const Diagnostic &) {};
+    formatted.sources.emplace_back(filename, make_unique<string>(out));
+    try {
+        Parser p(formatted, filename, *formatted.sources[0].second, 0);
+        p.ParseTop();
+    } catch (CompileError &e) {
+        return cat("the formatted text does not parse: ", e.msg);
+    }
+    if (!formatted.errors.empty())
+        return cat("the formatted text does not parse: ", formatted.errors[0].text);
+    string dumpa, docsa, dumpb, docsb;
+    DumpForCheck(input, dumpa, docsa);
+    DumpForCheck(formatted, dumpb, docsb);
     if (dumpa != dumpb) return "the formatted text parses to a different program";
     if (docsa != docsb) return "the formatted text's documentation comments differ";
     return "";
@@ -771,7 +783,8 @@ inline string CheckSame(const string &in, const string &out, const string &filen
 // `src` formatted. A file that does not parse is not formatted: its
 // diagnostics say why. `verify_idempotent` checks as well that formatting
 // the result again changes nothing.
-inline FormatResult Format(string_view input, const string &filename, bool verify_idempotent = false) {
+inline FormatResult Format(string_view input, const string &filename, bool verify_idempotent = false,
+                           vector<pair<size_t, size_t>> *spans = nullptr) {
     FormatResult r;
     string src(input);
     StripBom(src);
@@ -779,8 +792,12 @@ inline FormatResult Format(string_view input, const string &filename, bool verif
         // Line breaks are \n; a \r of a \r\n is whitespace to the lexer anyway.
         string t;
         t.reserve(src.size());
-        for (size_t i = 0; i < src.size(); i++)
-            if (!(src[i] == '\r' && i + 1 < src.size() && src[i + 1] == '\n')) t += src[i];
+        for (size_t i = 0; i < src.size(); i++) {
+            // Keep a run of CRs intact so the lexer sees any bare one before CRLF.
+            if (src[i] == '\r' && i + 1 < src.size() && src[i + 1] == '\n' &&
+                (!i || src[i - 1] != '\r')) continue;
+            t += src[i];
+        }
         src = std::move(t);
     }
     Ast ast;
@@ -806,12 +823,12 @@ inline FormatResult Format(string_view input, const string &filename, bool verif
         return r;
     }
     try {
-        r.text = format::Layout(text, roles);
+        r.text = format::Layout(text, roles, spans);
     } catch (CompileError &e) {
         r.internal = e.msg;
         return r;
     }
-    r.internal = format::CheckSame(text, r.text, filename);
+    r.internal = format::CheckSame(ast, r.text);
     if (!r.internal.empty()) return r;
     if (verify_idempotent) {
         auto again = Format(r.text, filename);
@@ -941,14 +958,20 @@ inline bool WriteFormatted(const string &path, const string &text) {
     if (ec) target = filesystem::path(path);
     auto perms = filesystem::status(target, ec).permissions();
     if (ec || (perms & filesystem::perms::owner_write) == filesystem::perms::none) return false;
-    auto tmp = target.string() + ".format-tmp";
-    auto f = fopen(tmp.c_str(), "wb");
+    // An existing sibling may be another writer's or unrelated to formatting.
+    auto stem = target.string() + ".format-tmp";
+    auto tmp = stem;
+    auto f = fopen(tmp.c_str(), "wbx");
+    for (int i = 1; !f && errno == EEXIST && i < 8; i++) {
+        tmp = cat(stem, ".", i);
+        f = fopen(tmp.c_str(), "wbx");
+    }
     if (!f) return false;
     auto ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     ok = fclose(f) == 0 && ok;
     if (ok) {
         filesystem::permissions(filesystem::path(tmp), perms, ec);
-        ok = !RenamePath(tmp, target.string());
+        ok = !ec && !RenamePath(tmp, target.string());
     }
     if (!ok) filesystem::remove(filesystem::path(tmp), ec);
     return ok;
@@ -963,7 +986,6 @@ inline bool FormatFilesUnder(const string &dir, vector<string> &files) {
     filesystem::recursive_directory_iterator it(filesystem::path(dir), filesystem::directory_options::none, ec), end;
     if (ec) return false;
     for (; it != end; it.increment(ec)) {
-        if (ec) return false;
         auto &e = *it;
         auto name = e.path().filename().string();
         std::error_code ec2;
@@ -975,6 +997,8 @@ inline bool FormatFilesUnder(const string &dir, vector<string> &files) {
         }
         if (e.path().extension() == ".goose" && e.is_regular_file(ec2)) found.push_back(e.path().string());
     }
+    // A failed increment reaches the end iterator as well.
+    if (ec) return false;
     sort(found.begin(), found.end());
     files.insert(files.end(), found.begin(), found.end());
     return true;
@@ -1014,11 +1038,22 @@ inline int RunFormat(const vector<string> &args) {
                     res.internal.c_str());
         }
     };
+    auto output_status = [](int code) {
+        if (fflush(stdout) == EOF || ferror(stdout)) {
+            fprintf(stderr, "cannot write standard output\n");
+            return 2;
+        }
+        return code;
+    };
     if (paths.empty()) {
         SetBinaryStdio();
         string in;
         char buf[65536];
         for (size_t n; (n = fread(buf, 1, sizeof buf, stdin)) > 0;) in.append(buf, n);
+        if (ferror(stdin)) {
+            fprintf(stderr, "cannot read standard input\n");
+            return 2;
+        }
         auto res = Format(in, "<stdin>", verify);
         if (!res.ok) {
             report("<stdin>", res);
@@ -1028,10 +1063,10 @@ inline int RunFormat(const vector<string> &args) {
         if (check) {
             if (res.text == in) return 0;
             printf("<stdin>\n");
-            return 1;
+            return output_status(1);
         }
         fwrite(res.text.data(), 1, res.text.size(), stdout);
-        return 0;
+        return output_status(0);
     }
     auto code = 0;
     vector<string> files;
@@ -1084,7 +1119,7 @@ inline int RunFormat(const vector<string> &args) {
         }
     }
     if (verify) printf("goose format --verify: %d file(s) verified, %d skipped\n", verified, skipped);
-    return code;
+    return output_status(code);
 }
 
 }  // namespace goose

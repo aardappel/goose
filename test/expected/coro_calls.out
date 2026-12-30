@@ -1,0 +1,19 @@
+task 0 ticks
+task 0 waits to write 7
+task 0 waits to write 7
+task 0 waits to read 7
+task 0 waits to read 7
+task 0 ticks
+task 0 served 7 true after 6 waits
+task 1 ticks
+task 1 ticks
+task 1 waits to read 9
+task 1 ticks
+task 1 served 0 false after 4 waits
+twice 2
+twice 1
+twice 3
+twice 2
+twice 1
+twice 203
+twice = 5

@@ -315,6 +315,7 @@ fn f() {
     for &x, i in xs { }
     for i: u32, j in 0..n { }
     for w: (u32 in nodes) in edges { }
+    for m: (u32 in? nodes) in links { }
     return x from outer;
 }
 
@@ -347,6 +348,15 @@ fn f() {
         (range_expression
           (int_literal)
           (identifier))
+        (block))
+      (for_expression
+        (identifier)
+        (parenthesized_type
+          (index_type
+            (primitive_type)
+            (storage_name
+              (identifier))))
+        (identifier)
         (block))
       (for_expression
         (identifier)

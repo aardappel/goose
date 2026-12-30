@@ -15,7 +15,8 @@ inline void NL(string &s, int ind) { s += '\n'; Indent(s, ind); }
 
 inline void EscapeString(string &s, string_view v, char quote) {
     s += quote;
-    for (auto c : v) {
+    for (size_t i = 0; i < v.size(); i++) {
+        auto c = v[i];
         switch (c) {
             case '\n': s += "\\n"; break;
             case '\t': s += "\\t"; break;
@@ -25,9 +26,17 @@ inline void EscapeString(string &s, string_view v, char quote) {
             case '"':  s += "\\\""; break;
             case '\'': s += "\\\'"; break;
             default:
-                // Other control bytes as \xNN so dumps stay lexable; high bytes
-                // (e.g. UTF-8) pass through raw.
-                if ((uint8_t)c < 32 || c == 127) {
+                // A literal can contain arbitrary bytes, but its dumped
+                // source must be UTF-8. Keep complete characters readable.
+                if ((uint8_t)c >= 0x80) {
+                    auto seq = Utf8CharAt(v.data() + i, v.data() + v.size());
+                    if (!seq.empty()) {
+                        s += seq;
+                        i += seq.size() - 1;
+                        break;
+                    }
+                }
+                if ((uint8_t)c < 32 || (uint8_t)c >= 127) {
                     char buf[8];
                     snprintf(buf, sizeof(buf), "\\x%02x", (uint8_t)c);
                     s += buf;
@@ -44,6 +53,7 @@ inline void DumpGenerics(string &s, const vector<GenericParam> &generics) {
     s += "<";
     for (size_t i = 0; i < generics.size(); i++) {
         if (i) s += ", ";
+        if (generics[i].integer) s += "i64 ";
         s += generics[i].name;
         if (generics[i].bound) { s += ": "; generics[i].bound->Dump(s); }
     }
@@ -88,8 +98,9 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
     switch (kind) {
         case TY_INT:
             s += IntStorageName(intstorage);
-            if (ix) Append(s, ix->upto ? " upto " : " in ", ix->name);
+            if (ix) Append(s, ix->upto ? " upto " : ix->opt ? " in? " : " in ", ix->name);
             break;
+        case TY_CONSTARG: Append(s, constarg); break;
         case TY_FLT:  s += FltStorageName(fltstorage); break;
         case TY_BOOL: s += "bool"; break;
         case TY_STRUCT: s += struc->st->qname; ArgsDump(struc->args); break;
@@ -152,14 +163,15 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
         case TY_SLICE: SubDump(sub); s += "[:]"; break;
         case TY_REF:
             SubDump(ref->sub);
+            // Adjacent reference suffixes would lex as the logical and operator.
+            if (ref->lenstorage >= 0 || !ref->optional)
+                s += !s.empty() && s.back() == '&' ? " &" : "&";
             if (ref->lenstorage >= 0) {
-                Append(s, "&<", IntStorageName(ref->lenstorage));
+                Append(s, "<", IntStorageName(ref->lenstorage));
                 if (!ref->poolname.empty()) Append(s, " in ", ref->poolname);
                 s += ">";
-                if (ref->optional) s += "?";
-            } else {
-                s += ref->optional ? "?" : "&";  // Canonically T?, not T&?.
             }
+            if (ref->optional) s += "?";
             break;
         case TY_VARIANT:
             SubDump(var->adt);
@@ -190,11 +202,8 @@ inline bool EndsInBlock(const Node *n) {
     if (auto b = Is<Block>(n); b && MultiAssignOf(b)) return false;
     if (Is<IfExpr>(n) || Is<MatchExpr>(n) || Is<EarlyBlock>(n) || Is<While>(n) ||
         Is<LoopExpr>(n) || Is<ForLoop>(n) || Is<FnDecl>(n) || Is<Block>(n) ||
-        Is<InlineBlock>(n) || Is<ConstFor>(n) || Is<ConstIf>(n)) return true;
+        Is<InlineBlock>(n) || Is<ConstFor>(n) || Is<ConstIf>(n) || Is<Defer>(n)) return true;
     if (auto c = Is<Call>(n)) return c->trailing != nullptr;
-    // As Defer::Dump writes it: the block form, or its one statement.
-    if (auto d = Is<Defer>(n))
-        return d->body->stmts.size() != 1 || d->body->tail || EndsInBlock(d->body->stmts[0]);
     return false;
 }
 
@@ -222,7 +231,7 @@ inline const Node *Written(const Node *n) {
 inline void DumpOperand(string &s, const Node *n, int ind, bool postfix = false) {
     n = Written(n);
     auto parens = EndsInBlock(n) || Is<StructLit>(n) ||
-                  Is<Return>(n) || Is<Break>(n) || Is<Continue>(n) ||
+                  Is<Return>(n) || Is<Break>(n) || Is<Continue>(n) || Is<Yield>(n) ||
                   (postfix && (Is<Unary>(n) || Is<IntLit>(n) || Is<FltLit>(n)));
     if (parens) s += "(";
     n->Dump(s, ind);
@@ -230,12 +239,18 @@ inline void DumpOperand(string &s, const Node *n, int ind, bool postfix = false)
 }
 
 // The statements and tail of a block, one per line, through the closing
-// brace; Block and FunVal share the shape.
-inline void DumpBlockBody(string &s, const Block *b, int ind) {
+// brace; Block and FunVal share the shape. The first `skip` statements are
+// left out.
+inline void DumpBlockBody(string &s, const Block *b, int ind, size_t skip = 0) {
     for (auto st : b->stmts) {
+        if (skip) { skip--; continue; }
         NL(s, ind + 1);
         st->Dump(s, ind + 1);
-        if (!EndsInBlock(st)) s += ";";
+        // A final expression statement needs its semicolon even after a
+        // closing brace: without it the expression supplies the block's value.
+        if (!EndsInBlock(st) || (!b->tail && st == b->stmts.back() && !Is<FnDecl>(st) &&
+                                 !Is<ConstFor>(st) && !Is<ConstIf>(st) && !Is<Defer>(st)))
+            s += ";";
     }
     if (b->tail) {
         NL(s, ind + 1);
@@ -276,11 +291,11 @@ inline void Ident::Dump(string &s, int) const { s += name; }
 
 // Dumps an expression immediately followed by `,` (a match arm, or a non-final
 // list element): `return` would read the comma as another return value, and a
-// valueless `break` or `return` gets a block.
+// valueless `return` needs a terminator. A `break` can itself end in a
+// valueless jump, as in `break return`.
 inline void DumpBeforeComma(const Node *n, string &s, int ind) {
-    auto brk = Is<Break>(n);
     auto ret = Is<Return>(n);
-    if ((brk && !brk->val) || (ret && ret->vals.empty() && ret->from.empty())) {
+    if (Is<Break>(n) || (ret && ret->vals.empty() && ret->from.empty())) {
         s += "{";
         NL(s, ind + 1);
         n->Dump(s, ind + 1);
@@ -579,6 +594,8 @@ inline void LoopExpr::Dump(string &s, int ind) const {
 }
 
 inline void ForLoop::Dump(string &s, int ind) const {
+    if (par & PF_PAR) s += "par ";
+    if (par & PF_SIMD) s += "simd ";
     s += "for ";
     if (byref) s += "&";
     s += var;
@@ -603,7 +620,16 @@ inline void Return::Dump(string &s, int ind) const {
     s += "return";
     for (size_t i = 0; i < vals.size(); i++) {
         s += i ? ", " : " ";
+        auto start = s.size();
         vals[i]->Dump(s, ind);
+        // At the start of the first value, `from::name` reads as a return
+        // target, as does `from` followed by the target's own `from`.
+        auto value = string_view(s).substr(start);
+        if (!i && (value.substr(0, 6) == "from::" ||
+                   (vals.size() == 1 && !from.empty() && value == "from"))) {
+            s.insert(start, "(");
+            s += ")";
+        }
     }
     if (!from.empty()) Append(s, " from ", from);
 }
@@ -624,15 +650,39 @@ inline void Break::Dump(string &s, int ind) const {
 
 inline void Continue::Dump(string &s, int) const { s += "continue"; }
 
-// The statement form where the body is one statement (a block of its own
-// stays the block form), the block form otherwise; both parse back to the
-// same body.
+// Whether a conversion stands in a yield's value outside every bracket of it,
+// where it would read back as the yield's own `as` (Parser::ParseYield).
+inline bool BareAs(const Node *n) {
+    n = Written(n);
+    if (Is<AsCast>(n)) return true;
+    if (auto b = Is<Binary>(n)) return BareAs(b->left) || BareAs(b->right);
+    if (auto u = Is<Unary>(n)) return BareAs(u->child);
+    if (auto d = Is<Dot>(n)) return BareAs(d->obj);
+    if (auto ix = Is<Index>(n)) return BareAs(ix->obj);
+    if (auto se = Is<SliceExpr>(n)) return BareAs(se->obj);
+    if (auto c = Is<Call>(n)) return BareAs(c->callee);
+    return false;
+}
+
+inline void Yield::Dump(string &s, int ind) const {
+    s += "yield";
+    if (val) {
+        s += " ";
+        auto parens = BareAs(val) || Is<Yield>(val);
+        if (parens) s += "(";
+        val->Dump(s, ind);
+        if (parens) s += ")";
+    }
+    if (!hasas) return;
+    s += " as ";
+    if (as.size() != 1) s += "(";
+    for (size_t i = 0; i < as.size(); i++) Append(s, i ? ", " : "", as[i].first);
+    if (as.size() != 1) s += ")";
+}
+
+// Only a subset of statements may follow `defer` without braces.
 inline void Defer::Dump(string &s, int ind) const {
     s += "defer ";
-    if (body->stmts.size() == 1 && !body->tail && !Is<Block>(body->stmts[0])) {
-        body->stmts[0]->Dump(s, ind);
-        return;
-    }
     body->Dump(s, ind);
 }
 
@@ -658,6 +708,7 @@ inline void FunVal::Dump(string &s, int ind) const {
 
 inline void VarDecl::Dump(string &s, int ind) const {
     if (reusable) s += reusable == RU_SLICES ? "reusable[] " : "reusable ";
+    if (isreduce) s += "reduce ";
     s += isconst ? "const " : isvar ? "var " : "let ";
     // A namespaced global dumps with its qualifier: the dump merges every
     // file into one, so declarations carry their namespace themselves.
@@ -729,12 +780,12 @@ inline void FnDecl::Dump(string &s, int ind) const {
         if (sf->dylib.empty()) s += "extern ";
     }
     if (sf->trusted) s += "trusted ";
-    // A nested function takes its enclosing function's checkfree.
-    if (sf->checkfree && !(sf->isnested && sf->outer && sf->outer->checkfree))
-        s += "checkfree ";
+    if (auto claim = sf->WrittenClaim(); !claim.empty()) s += cat(claim, " ");
     if (sf->issimd) s += "simd ";
     if (sf->isinline) s += "inline ";
     if (sf->isrec) s += "recursive ";
+    if (sf->iscoro) s += "coro ";
+    if (sf->ispure) s += "pure ";
     s += sf->isthread ? "thread_fn " : "fn ";
     s += sf->isnested ? sf->name : sf->qname;   // See VarDecl::Dump.
     DumpGenerics(s, sf->generics);
@@ -743,7 +794,10 @@ inline void FnDecl::Dump(string &s, int ind) const {
         if (i) s += ", ";
         if (sf->params[i].isvar) s += "var ";
         s += sf->params[i].name;
-        if (sf->params[i].type) { s += ": "; sf->params[i].type->Dump(s); }
+        if (sf->params[i].type) {
+            s += sf->params[i].isdistinct ? ": distinct " : ": ";
+            sf->params[i].type->Dump(s);
+        }
         if (sf->params[i].defaultval) {
             s += " = ";
             sf->params[i].defaultval->Dump(s, ind);
@@ -754,16 +808,40 @@ inline void FnDecl::Dump(string &s, int ind) const {
         s += " -> ";
         for (size_t i = 0; i < sf->rets.size(); i++) {
             if (i) s += ", ";
+            if (auto name = sf->ResultNameOf(i); !name.empty()) Append(s, name, ": ");
             sf->rets[i]->Dump(s);
         }
+    }
+    if (sf->yieldtype) {
+        s += " yield ";
+        sf->yieldtype->Dump(s);
+    }
+    if (sf->resumetype) {
+        s += " resume ";
+        sf->resumetype->Dump(s);
+    }
+    if (sf->clause) {
+        s += " requires ";
+        DumpOperand(s, sf->clause, ind);
+    }
+    if (sf->promise) {
+        s += " ensures ";
+        DumpOperand(s, sf->promise, ind);
     }
     if (sf->isextern) {
         if (sf->cname != sf->name) { s += " = "; EscapeString(s, sf->cname, '"'); }
         s += ";";
         return;
     }
-    s += " ";
-    sf->body->Dump(s, ind);
+    // The asserts that check the clause are not in the source.
+    size_t checks = 0;
+    for (auto st : sf->body->stmts) {
+        auto c = Is<Call>(st);
+        if (!c || !c->req) break;
+        checks++;
+    }
+    s += " {";
+    DumpBlockBody(s, sf->body, ind, checks);
 }
 
 inline void StructDecl::Dump(string &s, int ind) const {

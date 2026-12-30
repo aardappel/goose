@@ -1,204 +1,178 @@
-# Minimal namespaces
+# Namespaces: privacy, collisions and what else is left
 
 <details>
 <summary>Table of contents</summary>
 
-- [Rules](#rules)
-- [Implementation](#implementation)
-- [Rust and Zig comparison](#rust-and-zig-comparison)
+- [What Goose has today](#what-goose-has-today)
+- [Private names](#private-names)
+- [Two libraries with one namespace](#two-libraries-with-one-namespace)
+- [Nested namespaces](#nested-namespaces)
+- [Opening a namespace](#opening-a-namespace)
+- [Considered and not chosen](#considered-and-not-chosen)
 
 </details>
 
-Files can declare a namespace and refer to declarations by qualified names.
-This extends the existing import loader and whole-program compiler.
+A file declares a namespace with `namespace image;`, other files name its
+declarations as `image::Pixel`, and a file may shorten a namespace for itself
+with `namespace g = image;`. This document is about what namespaces do not do:
+hide a library's internals, keep two libraries with the same namespace apart,
+nest, or be opened. The rules that exist are in [spec
+§11.1](../goose_spec.md#111-modules-and-globals), with examples in
+[reference.md §21](../reference.md#21-program-structure); how the compiler
+represents a qualified name is in [implementation.md
+§2](../implementation.md#2-front-end).
 
-```goose
-// image/filters.goose
-namespace image;
-struct Pixel { r: u8, g: u8, b: u8 }
-fn brightness(p: Pixel) -> i64 { p.r + p.g + p.b }
+## What Goose has today
 
-// main.goose (a separate file)
-import image.filters;
-fn main() {
-    let p = image::Pixel { 10, 20, 30 };
-    print(image::brightness(p));
-}
-```
+A namespace is a table of names and nothing more. It has no runtime
+representation, it cannot be passed or inspected, and it is not tied to a
+file: one namespace may span several files, and any file may add to it, with
+its own `namespace` directive or with a qualified declaration (`fn
+image::blur(...)`). An import loads a file into the program. It gives the
+importing file no names that other files lack: once any file has imported
+`image`, every file can write `image::Pixel`.
 
-## Rules
+The lookup rules are what later features have to fit:
 
-* `namespace name;` occurs at most once, before declarations (imports may sit
-  on either side of it). Files without it keep the global namespace. `name`
-  is one identifier. Nested namespaces and namespace-opening directives
-  are not included.
-* `namespace g = image;` declares an alias, before the file's declarations
-  like the directive above, and any number of them. In that file alone,
-  every qualified reference `g::x` reads as `image::x`: in expressions,
-  types, variants, pools, match-pattern constants and `return ... from`.
-  The files it imports and those importing it never see it, so a
-  library's short names cannot collide with its users'. For the same
-  reason an alias may take the name of a namespace: in its own file `g::x`
-  then reads as `image::x`, and that file reaches the namespace `g` only
-  through an alias of another name; every other file is unaffected. It may
-  not take the name of the file's own namespace. The target is a namespace
-  some file declares (with a `namespace` directive, whether or not it
-  declares anything in it), never an alias. A declaration's qualifier
-  names its namespace itself, not an alias (`fn g::f` is an error), so
-  where a declaration goes is never a file-local fact.
-* Multiple files may declare the same namespace. `import` still locates and
-  loads a file once; its path does not create a namespace or import
-  unqualified names out of an explicitly named namespace. All declarations
-  are public.
-* `image::Pixel` and `image::brightness` name declarations explicitly. `::`
-  is distinct from existing `.` field access, enum variants and UFCS; for
-  example, `image::Shape.Circle` remains unambiguous. A leading `::name`
-  selects a global declaration when a namespaced declaration shadows it, and
-  also reaches the builtins.
-* A declaration may also write its own namespace in its name:
-  `fn image::brightness`, `struct image::Pixel`, `let image::pool = ...`, or
-  `fn ::main` for the global namespace from inside a namespaced file. The
-  qualifier sets the declaration's namespace. Names inside the declaration
-  resolve there first, rather than in the file's namespace. This lets
-  `--dump` preserve namespaces when it combines declarations from multiple
-  files. Nested functions are lexical and cannot be qualified.
-* An unqualified name is looked up first among the lexical locals,
-  parameters, type parameters and nested functions (any of which hides the
-  declarations of that name), then in the current declaration's namespace,
-  then among the global declarations and builtins. For functions, the first
-  scope that contains the name supplies the whole overload set. Sets do not
-  merge across namespaces, so a namespaced `hash` overload calls the global
-  integer ones as `::hash(k.a)`. A generic body resolves names in the
-  namespace of its definition, not in that of the caller that instantiates
-  it. A field or parameter default does the same, whatever the namespace of
-  the construction or call that uses it.
-* A UFCS call `x.f(...)` looks in the namespace of `x`'s type first. When
-  `x` (past a reference) is a struct or enum declared in a named namespace
-  that declares `f`, that namespace's overload set is used. Otherwise the
-  function-name rules above apply for the namespace the call is written
-  in. Nested functions in scope still come first, and builtin array
-  members keep their priority over user UFCS candidates. So
-  `p.brightness()` calls `image::brightness` for an `image::Pixel` from
-  any namespace, even past a global `brightness` or one in the calling
-  namespace, as it would inside `image` itself. Otherwise a namespaced
-  library's functions would need global bridges to be called as methods,
-  and any global function sharing a name (`length`, `find`, `get`) would
-  hide them. A generic body's UFCS call follows the type it is
-  instantiated with, so the global `dictionary` module, which calls
-  `key.hash()`, finds a namespaced key's `hash` with no bridge. A plain
-  call `f(x)` stays with the namespace it is written in (there is no
-  C++-style argument-dependent lookup), and the type's namespace never
-  merges with another set: a function of the same name for that type in
-  another namespace is called as `f(x)`. A type in the global namespace
-  has no namespace of its own here, so the rules above apply to it
-  unchanged.
-* Custom `format` hooks are found by type as well. A matching overload is
-  searched for in the namespace that defines the formatted nominal type,
-  then in the global namespace, with the existing signature rules. Thus
-  `print(p)` finds `image::format` for an `image::Pixel` anywhere, without
-  opening that namespace. Rendering depends on the type, not on the
-  caller's namespace.
-* `return ... from parse` resolves the target in the returning function's
-  definition context: a nested function in scope if there is one, otherwise
-  the name's overload set by the rules above. `return ... from image::parse`
-  is explicit. The target frame is the innermost enclosing call of any
-  function in that set, so an unrelated `parse` on the call path cannot catch
-  the return.
-* Namespace qualification affects type identity, overload lookup and generated
-  symbol names. It adds no runtime representation or lifetime rule. An
-  imported file's `main` remains ignored as today, and the root file must
-  supply a global `main` entry point: a namespaced program declares it as
-  `fn ::main()`.
+* **Overload sets never merge.** An unqualified function name takes the whole
+  set of the first namespace that has the name: the namespace of the code that
+  uses it, then the global one. A reader can tell which functions a call may
+  reach without knowing every file of the program.
+* **A body resolves its names where it is defined**, also when it is generic
+  and instantiated from elsewhere, and so do default values.
+* **Methods and `format` hooks are found by type.** `p.brightness()` looks in
+  the namespace of `p`'s type first, so a library's functions work as methods
+  everywhere without being brought into scope.
+* **What a file does with names stays in the file.** An alias is not seen by
+  the files it imports nor by those that import it, so a library's short names
+  cannot disturb its users.
 
-## Implementation
+## Private names
 
-* Aliases are resolved by the parser alone. `ParseQualifiedName`, which
-  builds every qualified reference, replaces a qualifier that is one of
-  the file's aliases with its target, so nothing past the parser sees an
-  alias, and a dump, which merges files, prints the target. The aliases
-  are recorded in `Ast::nsaliases`. A `namespace x;` directive creates the
-  namespace `x` even if its file declares nothing in it, and once every
-  file is parsed, `ParseProgram` checks that each target is a namespace,
-  unless an error came first (a file that failed to load or parse may be
-  the one declaring it). Diagnostics name the target; an unknown type is
-  still underlined over its spelling in the source (`TypeName::written`).
-  An alias after a declaration is reported and still kept, so the rest of
-  the file reads its uses as meant. The language server takes the spelling of a
-  qualified `Ident` from the source text, so hover, definition and rename
-  work on `g::x` (a name spelled with spaces around its `::` is left out,
-  not given the wrong extent), and resolves the alias before completing
-  after `g::`.
-* Lexer: the `namespace` keyword and the `::` token. Parser: the directive,
-  qualified declaration names, and qualified references wherever a
-  declaration can be named (expressions, types, `return ... from`, the
-  pool of a `T&<w in pool>` type, and the constants of an integer match's
-  patterns). A qualified reference is interned as one string (`Ident::name`
-  is `"image::Pixel"`, as written or as an alias reads), so it can never
-  coincide with a local's name, and every existing lexical comparison stays
-  correct. Every reference also records the namespace it was written in
-  (`Ident::ns`, `TypeName::ns`, ...). That namespace is where an
-  unqualified name resolves first, so it must survive cloning and generic
-  instantiation.
-* `Ast` keeps one `Namespace` of declaration maps per namespace name, and one
-  lookup rule (`Ast::Lookup`) routes type resolution, function, global and
-  enum lookup through it. Unknown qualified type names are errors in
-  resolution rather than generic type-parameter candidates. The parser
-  tries a `<` after a name as a type argument list first (§7.7); when it
-  takes the `<` back as a comparison, it deletes the types it parsed in
-  the attempt, so `ns::limit` in `a < ns::limit` is not treated as a type
-  name (`test/syntax/namespace_comparisons.goose`).
-* The dump prints declarations with their qualified names (`fn
-  image::brightness(p: Pixel)`) and references as written (through an
-  alias, as its target), so a dump of a multi-file program reparses to the
-  same program; resolution runs after the dump so it shows names as written.
-* C symbols: a global name `x` is `x_g` as before; a namespaced `ns::x` is
-  `ns_x_g` followed by the namespace's length (`image_Pixel_g5`). The digits
-  keep the mapping injective without a lossy punctuation replacement: `a::b_c`
-  and `a_b::c` differ in those digits, and no global name's C form ends in a
-  digit. Foreign C linkage names stay separate: an `extern`'s explicit
-  symbol, or its default leaf name, is unchanged. `in pool` names resolve by
-  the same rules and the pool declaration's identity is retained as before.
-* Tests: `test/syntax/namespaces.goose` with `test/syntax/ns/` and
-  `test/syntax/namespaces_lib.goose` cover duplicate leaf names across
-  namespaces, same-namespace overloads, generic definition-site lookup,
-  qualified types/variants/pools, global fallback and shadowing, imported
-  main handling, custom formatting across namespaces, UFCS calls resolving
-  in the receiver type's namespace (from the global namespace, from another
-  namespace declaring the name, in a generic body, behind a nested
-  function, on variants), a dictionary with a namespaced key and no hash
-  bridge, same-leaf `return from` targets, and collision-free generated C
-  symbols. `test/syntax/match_constants.goose` names another namespace's
-  constants in match patterns, `test/errors*/ns_*.goose` cover the
-  diagnostics, and `test/lsp/ufcs_ns.goose` the language server's answers
-  on UFCS calls into a type's namespace. `test/syntax/namespace_aliases.goose`
-  uses aliases in every kind of qualified reference. It imports
-  `test/syntax/ns/alias_user.goose`, whose own `im` names another
-  namespace, whose `terrain` alias takes the name of a namespace the
-  importer uses, and whose `h` names a namespace that declares nothing
-  (`ns/hollow.goose`). The `test/errors/ns_alias_*.goose` fixtures reject
-  the misuses (one through the helper in `test/errors/ns_alias/`, showing
-  an alias does not reach an imported file), and `test/lsp/ns_alias.goose`
-  asks the language server about names spelled through an alias.
+All declarations are public. A library cannot say which of its functions,
+types and fields are its interface, so nothing stops a program from depending
+on a helper that the next version removes, or from writing a field that an
+algorithm relies on. The compiler cannot help either: completion after
+`image::` lists the helpers with the rest.
 
-This extension changes name resolution. It does not add separate compilation,
-package resolution, privacy, re-exports, or first-class module values.
+The standard library's convention is a second namespace for internals.
+`path.goose` puts its helpers in `path_detail`, `json.goose` in `json_detail`,
+and so on. This keeps them out of the way of a program's own names and out of
+completion, and tells a reader that they are internal. It is only a
+convention, and it does not cover fields.
 
-An alias is a directive of its own rather than part of an import (`import
-image.filters as f;`) because an import loads a file, and a namespace is not a
-file: one namespace may span several files, and a file may declare none.
+A design has to answer these questions:
 
-## Rust and Zig comparison
+* **Private to what?** The namespace is the wrong unit as it stands, because
+  any file can declare itself part of any namespace. A file is too small for a
+  library of several modules, unless its shared internals stay public. A
+  package ([packages.md](packages.md), builds and packages) is a boundary that
+  the compiler already knows for each file and that a program cannot enter.
+  The standard library is a package under this rule too.
+* **What is the default?** Rust and Zig make names private and mark the public
+  ones. Every existing Goose library would stop working under that default. A
+  mark on the private ones leaves them as they are, and leaves the interface
+  of a library that does not use the mark undefined, as now.
+* **How is it written?** `export` is taken: it makes a function callable from
+  C.
+* **Are fields included?** A struct whose fields are public can be put in any
+  state by its users. The pools of the standard library can only ask, in their
+  documentation, that a program does not write their bookkeeping.
 
-Rust's `mod` builds a hierarchical module tree within a crate, `use` introduces
-bindings, and visibility is generally private by default with `pub` controls.
-This design borrows the qualified-path syntax but keeps file loading separate
-from namespace declaration, permits several files to contribute to one namespace,
-and leaves declarations public. See the official [module reference](https://doc.rust-lang.org/reference/items/modules.html),
-[use reference](https://doc.rust-lang.org/reference/items/use-declarations.html)
-and [visibility rules](https://doc.rust-lang.org/reference/visibility-and-privacy.html).
+The resolution rules need no change. A generic function or a default value
+that uses a private helper keeps working when a program instantiates it, since
+names are looked up where the body is defined. The check belongs where a name
+has been resolved: if the declaration is private and the file that wrote the
+name is of another package, it is an error. A private function in the
+namespace of a type has to be skipped in the search for methods, or `x.f()` in
+a program would fail on a helper that it cannot call, where a function of its
+own would have served.
 
-Zig's `const image = @import("image.zig");` binds the imported file's container
-type; declarations are accessed with `.`, and `pub` controls external visibility.
-That fits Zig's compile-time type/value model. The Goose namespace is only a
-symbol-table scope: it cannot be assigned, returned, parameterized as a value
-or inspected at compile time. See the official [Zig language reference](https://ziglang.org/documentation/master/#import).
+## Two libraries with one namespace
+
+Namespaces are global to the program. By convention a package's files declare
+the package's name as their namespace, but the compiler does not require it,
+and the name of a package is whatever the root calls it. When two packages
+both declare `namespace util;`:
+
+* two types or globals of one name are an error at the declaration;
+* two functions of one name are overloads of each other. If their parameters
+  are the same, every call is an error, `ambiguous call to util::f`, also
+  inside the libraries;
+* if the parameters differ, the libraries silently share one overload set, and
+  one can take over a call that the other makes. With `fn g(x: f64)` in the
+  first library, its own call `g(1)` converts the 1 and runs that function.
+  When the program also imports a second library that declares `util::g(x:
+  i64)`, the same call in the first library runs the second library's
+  function.
+
+The program cannot repair this. An alias does not help, since both libraries'
+declarations are in the one namespace that it would name. That it happens was
+seen when a socket module was proposed for the standard library: its
+`namespace net` had the same `net::listen` as an existing package, and a
+program that imported both could not call either.
+
+Separating them means that a declaration belongs to a package as well as to a
+namespace, and that the root file has a way to say which package's `util` it
+means. The cost is that much depends on a namespace being one string for the
+whole program: the identity of a declaration, its C name (which holds the
+namespace and its length), the names in diagnostics, and the output of
+`--dump`, which merges all files into one text that must parse again.
+
+Reporting the case is a smaller step. The compiler knows the package of every
+file, so it could name the two packages that declare one namespace. Whether
+that is an error or a warning is open, since adding a declaration to another
+library's namespace is allowed today and a program may do it on purpose.
+
+## Nested namespaces
+
+`namespace a::b;` is a parse error, and a namespace's name is one identifier.
+A library with several parts uses one namespace, or one per part under names
+of its own. Nesting would let these be `gfx::text` and `gfx::sprite`.
+
+The question it brings is lookup: whether code in `a::b` sees the names of `a`
+unqualified. If it does, the search order gains a step for each level, and the
+rule that the first namespace with the name supplies the whole overload set
+makes an inner function hide every outer one of that name. If it does not,
+nesting is only a longer name with a `::` in it. The convention of
+`path_detail` would also have a better spelling, but privacy would serve that
+purpose directly.
+
+## Opening a namespace
+
+There is no form such as `use image;` that makes a namespace's names usable
+without a qualifier. Two opened namespaces that both have a `find` would need
+their overload sets merged, which the lookup rules avoid on purpose, or an
+order between them. Much of the need is gone: aliases shorten the qualifier,
+and methods and `format` hooks are found without one. Importing chosen names,
+as Rust's `use image::Pixel;` does, would avoid the merge if a function's name
+brought its whole overload set and hid a global set of the same name.
+
+A **re-export**, which gives a declaration a second name in another namespace,
+is less pressing than in languages with modules. A library's entry file can
+import its other modules, and their names are then available to the program.
+
+## Considered and not chosen
+
+* **An alias as part of the import**, `import image.filters as f;`. An import
+  loads a file, and a file is not a namespace: it may declare none, and a
+  namespace may span several.
+* **Modules as values**, as in Zig, where `const image =
+  @import("image.zig");` binds the file's container type and its declarations
+  are its members ([language
+  reference](https://ziglang.org/documentation/master/#import)). This fits a
+  language whose types are compile-time values, which Goose's are not.
+* **A tree of modules that follows the files**, as in Rust, where `mod` builds
+  the hierarchy, `use` binds names, and everything is private unless marked
+  `pub` ([modules](https://doc.rust-lang.org/reference/items/modules.html),
+  [use
+  declarations](https://doc.rust-lang.org/reference/items/use-declarations.html),
+  [visibility](https://doc.rust-lang.org/reference/visibility-and-privacy.html)).
+  Goose has the qualified paths of this design, and keeps file loading apart
+  from namespaces.
+* **Finding plain calls by their arguments' types**, as C++ does. `f(x)` looks
+  only where the calling code does. A method call names the type it belongs
+  to, so there the search by type is clear to a reader.
+* **Separate compilation.** A namespace is not an interface that can be
+  compiled against. The checker follows references and lifetimes through every
+  call, which needs the bodies of the whole program.

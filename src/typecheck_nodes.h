@@ -38,8 +38,7 @@ inline Val NullLit::Check(TypeCheck &tc, TypeExpr *expected) {
     v.isnull = true;
     v.writable = true;   // Nothing to write: fits a writable slot or parameter.
     // Its own type only matters when nothing adapts it; FitsAt checks isnull.
-    v.type = expected && expected->kind == TY_REF && expected->ref->optional
-                 ? expected : tc.nulltype;
+    v.type = expected && (IsOptional(expected) || IsIndexOpt(expected)) ? expected : tc.nulltype;
     return v;
 }
 
@@ -83,16 +82,24 @@ inline Val StrLit::Check(TypeCheck &tc, TypeExpr *expected) {
 
 inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
     if (!expansionerror.empty()) tc.Error(this, string(expansionerror));
-    if (auto vd = tc.LookupVar(name, ns, this)) {
+    if (auto vd = bound ? bound : tc.LookupVar(name, ns, this)) {
         vdef = vd;
         linearmove = false;
         if (tc.deferbodies) tc.NoteDeferMention(vd);
         tc.RequireAssigned(vd, this);
         if (vd->linear) tc.UseLinear(vd, this);
         Val v;
-        auto t = vd->narrowed ? vd->narrowed : vd->type;
+        // A writable reference to an optional index may make it null at any
+        // time, a region that had narrowed it before included (§3.11).
+        auto narrowed = vd->refwrite && IsIndexOpt(vd->type) ? nullptr : vd->narrowed;
+        auto t = narrowed ? narrowed : vd->type;
         v.type = tc.LoadType(t);
-        if (IsRefOrSlice(t)) {
+        if (IsIndexT(t) && IsIndexOpt(vd->type) && !IsIndexOpt(t)) {
+            // Known not to be null: the index it holds, as a value. A
+            // reference to the variable is one to storage that null fits.
+            vd->narrowuse = this;
+            v.writable = true;
+        } else if (IsRefOrSlice(t)) {
             v.SetProv(tc.RefProvOf(vd));
             v.lvalue = t->kind == TY_SLICE;   // A slice variable is storage; a reference is the pointee's path.
             if (v.lvalue) {
@@ -108,8 +115,8 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
             v.unsizedparam = vd->unsizedorigin ? vd->unsizedorigin : vd;
         } else {
             v.Set(vd, true);
-            v.byteview = vd->contentbyteview;
-            v.writable = !vd->copybind && !(vd->type && vd->type->cq);
+            v.byteview = tc.HoldsByteView(vd, v.type);
+            v.writable = !vd->copybind && !vd->parindex && !(vd->type && vd->type->cq);
             v.reusable = vd->reusable;
             v.nonneg = vd->nonneg;
             if (vd->nonneg) v.nonnegfrom = vd;
@@ -143,14 +150,25 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
                 else v.contents = vd->contents;
             }
         }
+        v.basevar = vd;
+        tc.NoteOuterRead(vd);
+        tc.ParCapture(vd, v, this);
         return v;
     }
     // A type parameter bound to a function value, or a named function: a
     // compile-time function value (§7.6). One bound to a type is no value.
     const FnValBind *fb;
-    if (auto t = tc.LookupTypeParam(name, fb))
+    if (auto t = tc.LookupTypeParam(name, fb)) {
+        if (t->kind == TY_CONSTARG) {
+            genericint = t->constarg;
+            Val v;
+            v.type = tc.ast.inttypes[IS_I64];
+            v.nonneg = *genericint >= 0;
+            return v;
+        }
         tc.Error(this, cat("type parameter ", name, " is bound to the type ", tc.TypeStr(t),
                            ", not a value"));
+    }
     if (fb) {
         Val v;
         v.type = tc.fntype;
@@ -217,8 +235,8 @@ inline Val ArrayLit::Check(TypeCheck &tc, TypeExpr *expected) {
     auto natural = [&](int64_t count) {
         if (elem == tc.fntype) tc.Error(this, "function values cannot be stored in arrays (§7.6)");
         tc.NoZeroSizeElement(elem, line);
-        if (tc.ClassOf(elem) == SC_FIXED) return tc.ast.ArrayOf(elem, A_FIXED, line, count);
-        auto t = tc.ast.ArrayOf(elem, A_VAR, line);
+        auto t = tc.ClassOf(elem) == SC_FIXED ? tc.ast.ArrayOf(elem, A_FIXED, line, count)
+                                             : tc.ast.ArrayOf(elem, A_VAR, line);
         tc.ValidateType(t, line, VT_LOCAL);
         return t;
     };
@@ -246,6 +264,11 @@ inline Val ArrayLit::Check(TypeCheck &tc, TypeExpr *expected) {
             tc.NoUntypedEmptyArray(ev, fillval, "the array literal around it");
             elem = ev.type;
         }
+        // A fill evaluates its operand once even at count zero (§4.2).
+        if (cnt != 1 && tc.HoldsLinear(elem) && !tc.HoldsNothing(fillval))
+            tc.Error(fillval, cat("an array fill of ", cnt, " elements would ",
+                                  cnt ? "copy" : "drop", " a linear value of type ",
+                                  tc.TypeStr(elem), " (§5.5): supply each element separately"));
         if (cnt) tc.NoteLitElem(deep, fillval, ev, elem);
         noteelem(ev);
         if (wantcount >= 0 && cnt != wantcount)
@@ -262,7 +285,7 @@ inline Val ArrayLit::Check(TypeCheck &tc, TypeExpr *expected) {
     }
     if (elems.empty() && !fillval && expected && expected->kind == TY_SLICE && expected->lq) {
         // [] at a linear slice is the empty run, which holds nothing and
-        // views nothing (docs/design/ownership.md 4.6): what a take()
+        // views nothing (§5.5): what a take()
         // leaves behind. It points nowhere, so a variable it initializes
         // takes its first binding from the run it is given later, at
         // whatever depth that one's pool is.
@@ -323,6 +346,13 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     variant = nullptr;
     if (!implicit) tc.ConstNamesIn(type);
     auto t = tc.Subst(type);
+    // A name that names nothing is no type to build here: say unknown type,
+    // as a declaration's does. Subst leaves an unbound generic as it is for
+    // ValidateType to report, and a literal's type is none ValidateType sees;
+    // an opaque name stands for an exemplar's type variable, which keeps the
+    // construction error below.
+    if (t->kind == TY_GENERIC && !t->named->opaque)
+        tc.Error(this, cat("unknown type: ", t->named->name));
     if (t->kind == TY_VARIANT) {
         if (t->var->adt->kind != TY_ENUM)
             tc.Error(this, cat("variant literal of non-ADT type ", tc.TypeStr(t->var->adt)));
@@ -364,6 +394,9 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
             vector<pair<string_view, TypeExpr *>> b;
             auto named = !written.empty() && !written[0]->name.empty();
             auto pos = 0;
+            // Later initializers see the effects of earlier ones. CheckInits
+            // checks the whole list again with the inferred field types.
+            optional<TypeCheck::FlowMark> entry;
             for (auto fi : written) {
                 Field *field = nullptr;
                 if (named) {
@@ -377,6 +410,7 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
                 // `self` says nothing about the arguments (its type is the
                 // literal's own), and has no meaning outside CheckInits.
                 if (Is<SelfRef>(fi->val)) continue;
+                if (!entry && TypeCheck::MayAffectFlow(fi->val)) entry = tc.MarkFlow();
                 auto av = tc.CheckV(fi->val, nullptr);
                 fi->val->exprtype = av.type;
                 // The value's own type is what binds the arguments.
@@ -390,6 +424,7 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
                     if (at->kind == TY_ARRAY) tc.BindTypes(field->type->sub, at->arr->sub, b);
                 }
             }
+            if (entry) tc.RewindFlow(*entry);
             vector<TypeExpr *> args;
             for (auto &g : st->generics) {
                 TypeExpr *bound = nullptr;
@@ -410,6 +445,8 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
             for (size_t i = 0; i < inst->ftypes.size(); i++)
                 if (inst->ftypes[i]) tc.RootComponent(tc.rootowner, t, (int)i);
         }
+        // Starting a coroutine is the use of it that a call is of a function.
+        if (st->coro) WarnDeprecatedFn(tc, this, st->coro);
         auto deep = tc.CheckInits(this, st->fields, inst->ftypes, st->name, t);
         Val v;
         v.type = t;
@@ -425,8 +462,13 @@ inline Val Unary::Check(TypeCheck &tc, TypeExpr *) {
     flexint = false;
     tc.ForgetCastAlt(this);
     if (op == T_BITAND) return tc.CheckRefOf(this);
-    auto v = tc.Operand(child);
+    auto v = tc.Operand(child, op == T_NOT);
     if (op == T_NOT) {
+        if (tc.TestOptIndex(child, v)) {
+            Val r;
+            r.type = tc.ast.booltype;
+            return r;
+        }
         // Optionals are testable like conditions (§3.8 truthiness).
         auto t = tc.LoadType(v.type);
         if (t->kind != TY_BOOL && !IsOptional(t))
@@ -459,8 +501,9 @@ inline Val Binary::Check(TypeCheck &tc, TypeExpr *) {
     auto marked = (op == T_EQ || op == T_NEQ) &&
                   (TypeCheck::MayAffectFlow(left) || TypeCheck::MayAffectFlow(right));
     if (marked) entry = tc.MarkFlow();
-    auto lv = tc.Operand(left);
-    auto rv = tc.Operand(right);
+    auto equality = op == T_EQ || op == T_NEQ;
+    auto lv = tc.Operand(left, equality);
+    auto rv = tc.Operand(right, equality);
     return tc.CheckBinaryResult(this, lv, rv, marked ? &entry : nullptr);
 }
 
@@ -482,6 +525,8 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
             if (auto en = tc.ast.LookupEnum(id->name, id->ns))
                 return tc.CheckVariantConst(this, en);
     }
+    auto start = tc.FilledRoot(this);
+    TypeCheck::Saved<Ident *> filled(tc.cur.filledroot, start ? start : tc.cur.filledroot);
     auto ov = tc.CheckV(obj, nullptr);
     if (tc.IsUntypedEmptyArray(ov.type)) tc.NoUntypedEmptyArray(ov, obj, cat(".", name));
     obj->exprtype = ov.type;
@@ -498,6 +543,7 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
     if (auto bd = LookupBuiltin(name); bd && (bd->flags & BF_PROPERTY)) {
         if (RecvKindOf(t) & bd->recv) {
             member = bd->kind;
+            tc.ParLengthRead(ov, obj, t);
             Val v;
             assert(bd->rets[0] == 'i');
             v.type = tc.ast.inttypes[IS_I64];
@@ -511,9 +557,15 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
     lv.type = t;
     lv.SetProv(ov);
     lv.intemp = tc.TempContents(ov, lv.contents);
+    lv.paruse = ov.paruse;
+    auto rootfield = t->kind == TY_STRUCT && tc.GetStructInst(t)->st->isroot;
     tc.ResolveMemberLValue(lv, this);
+    if (rootfield) tc.ParUseRoots(lv);
     if (lv.intemp) tc.NoRelRefTempRead(obj, t, lv.type);
-    return tc.ContainerRead(lv);
+    auto v = tc.ContainerRead(lv, this);
+    v.paruse = lv.paruse;
+    v.parown = ov.parown && ov.type->kind != TY_REF;
+    return v;
 }
 
 inline Val Call::Check(TypeCheck &tc, TypeExpr *expected) { return tc.CheckCall(this, expected); }
@@ -526,8 +578,11 @@ inline Val Index::Check(TypeCheck &tc, TypeExpr *) {
 inline Val SliceExpr::Check(TypeCheck &tc, TypeExpr *) {
     TypeCheck::DestScope ds(tc, TypeCheck::Dest {});
     auto lv = tc.LValueBase(obj, cmpview);
+    auto crossed = lv.type->kind == TY_REF;
     tc.DerefLValue(lv, obj);
+    crossed = crossed || lv.type->kind == TY_SLICE;
     tc.SliceProvenance(lv, obj);
+    tc.ReapplyParCapture(lv, crossed);
     TypeExpr *elem;
     if (lv.type->kind == TY_SLICE) elem = lv.type->sub;
     else if (lv.type->kind == TY_ARRAY) elem = lv.type->arr->sub;
@@ -568,9 +623,21 @@ inline Val AsCast::Check(TypeCheck &tc, TypeExpr *) {
     if (!IsIntT(st) && st->kind != TY_FLT)
         tc.Error(this, cat("as requires a numeric source, got ", tc.TypeStr(st)));
     auto tt = tc.Subst(type);
+    // An optional index converts to an index of its array alone, which a
+    // null fails as an index past the end does: the null is above every
+    // length (§3.11).
+    if (IsIndexOpt(st) &&
+        !(IsIndexT(tt) && tt->ix->arr == st->ix->arr && !tt->ix->upto && !tt->ix->opt))
+        tc.OptIndexError(child, st);
     if (IsOpaque(tt)) {
         totype = ov.type = tt;
         return ov;
+    }
+    if (tt->lq) {
+        tc.ValidateLinear(tt, line, VT_LOCAL);
+        if (!tc.InTrusted())
+            tc.Error(this, cat("a numeric cast cannot create a ", tc.TypeStr(tt),
+                               ": only a trusted fn may begin a linear obligation"));
     }
     if (tt->kind == TY_INT && tt->intstorage == IS_VARINT)
         tc.Error(this, "cannot cast to varint (varints are written at construction only)");
@@ -589,6 +656,21 @@ inline Val AsCast::Check(TypeCheck &tc, TypeExpr *) {
             tc.Error(this, cat("only an integer converts to ", tc.TypeStr(tt), ", not ",
                                tc.TypeStr(st), " (§3.11)"));
         tc.RequireIndexArray(tt, this, cat("converting to ", tc.TypeStr(tt)));
+        auto at = tt->ix->arr->type;
+        if (at && IsArrayKind(at, A_FIXED) && cv.ck == CK_INT) {
+            auto len = tc.ArraySize(at->arr);
+            auto ok = (cv.uns || cv.ival >= 0) &&
+                      (tt->ix->upto ? (uint64_t)cv.ival <= (uint64_t)len
+                                    : (uint64_t)cv.ival < (uint64_t)len);
+            if (!ok)
+                tc.Error(this, cat("constant ", cv.uns ? cat((uint64_t)cv.ival) : cat(cv.ival),
+                                   " is out of range for ", tc.TypeStr(tt), " (",
+                                   tt->ix->arr->name, " has length ", len, ", §3.11)"));
+            if (!FitsIntStorage(cv.ival, cv.uns, tt->intstorage))
+                tc.Error(this, cat("constant ", cv.uns ? cat((uint64_t)cv.ival) : cat(cv.ival),
+                                   " does not fit in ", IntStorageName(tt->intstorage),
+                                   " for ", tc.TypeStr(tt), " (§3.11)"));
+        }
         return v;
     }
     tc.NoteCast(this, raw, cv, v);
@@ -673,6 +755,8 @@ inline Val Defer::Check(TypeCheck &tc, TypeExpr *) {
     tc.CheckDefer(this);
     return tc.VoidVal();
 }
+
+inline Val Yield::Check(TypeCheck &tc, TypeExpr *) { return tc.CheckYield(this); }
 
 inline Val FunVal::Check(TypeCheck &tc, TypeExpr *) {
     tc.Error(this, "function values can only be passed to calls (§7.6)");

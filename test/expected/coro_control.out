@@ -1,0 +1,10 @@
+b1 3 10 77 11016 = 11016
+b2 1 2 5 78 5 = 10
+b3 -1 0 78 10006 = 10006
+walk 2 20 0 3 30 -2 97 98 2 3 5 11
+tally 1 2 15 10 9 false 1116 101
+pair 4 5 77
+chooser 1 5 false 5
+until 1 2 3 = 903
+answer true false 42
+forever 9

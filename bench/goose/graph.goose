@@ -24,8 +24,9 @@ var dist: i32[>..] = [];
 type Vertex = u32 in dist;
 struct Edge { to: Vertex, next: Edge&<u32>? }
 
-checkfree fn bfs(src: Vertex, pool: Edge[>..]&, q: Vertex[>..<]&) -> i64 {
-    assert(pool.len >= dist.len);
+checkfree fn bfs(src: Vertex, pool: Edge[>..]&, q: Vertex[>..<]&) -> i64
+    requires pool.len >= dist.len
+{
     q.clear();
     dist[src] = 0;
     q.push(src);

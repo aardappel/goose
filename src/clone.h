@@ -115,6 +115,8 @@ inline Node *StrLit::Clone1(Ast &ast) const { return ast.New<StrLit>(line, val, 
 inline Node *Ident::Clone1(Ast &ast) const {
     auto n = ast.New<Ident>(line, name, ns);
     n->expansionerror = expansionerror;
+    n->extentmatched = extentmatched;
+    n->generic_extent = generic_extent;
     return n;
 }
 
@@ -160,6 +162,7 @@ inline Node *Call::Clone1(Ast &ast) const {
     for (size_t i = 0; i < args.size(); i++)
         if (!IsDefaultArg(i)) c->args.push_back(args[i]->Clone(ast));
     c->trailing = (FunVal *)CloneOrNull(ast, (Node *)trailing);
+    c->req = req;
     return c;
 }
 
@@ -254,6 +257,7 @@ inline Node *ForLoop::Clone1(Ast &ast) const {
                               (Block *)body->Clone(ast));
     f->vartype = ast.CloneExpansionType(vartype);
     f->idxtype = ast.CloneExpansionType(idxtype);
+    f->par = par;
     return f;
 }
 
@@ -270,6 +274,12 @@ inline Node *Break::Clone1(Ast &ast) const {
 }
 
 inline Node *Continue::Clone1(Ast &ast) const { return ast.New<Continue>(line); }
+inline Node *Yield::Clone1(Ast &ast) const {
+    auto y = ast.New<Yield>(line, CloneOrNull(ast, val));
+    y->hasas = hasas;
+    y->as = as;
+    return y;
+}
 inline Node *Defer::Clone1(Ast &ast) const {
     return ast.New<Defer>(line, (Block *)body->Clone(ast));
 }
@@ -292,6 +302,7 @@ inline Node *FunVal::Clone1(Ast &ast) const {
 inline Node *VarDecl::Clone1(Ast &ast) const {
     auto vd = ast.New<VarDecl>(line, isvar);
     vd->isconst = isconst;
+    vd->isreduce = isreduce;
     vd->reusable = reusable;
     vd->isglobal = isglobal;
     vd->byref = byref;
@@ -330,6 +341,7 @@ inline Node *FnDecl::Clone1(Ast &ast) const {
     }
     for (auto &t : copy->rets) t = ast.CloneExpansionType(t);
     copy->body = CloneOrNull(ast, sf->body);
+    copy->promise = CloneOrNull(ast, sf->promise);
     return ast.New<FnDecl>(line, copy);
 }
 
@@ -531,6 +543,10 @@ inline void Binary::Children(const function<void(Node *)> &f) const {
 inline void Dot::Children(const function<void(Node *)> &f) const { f(obj); }
 
 inline void Call::Children(const function<void(Node *)> &f) const {
+    if (lowered) {
+        f(lowered);
+        return;
+    }
     f(callee);
     for (auto a : args) f(a);
     CH((Node *)trailing);
@@ -586,11 +602,28 @@ inline void ForLoop::Children(const function<void(Node *)> &f) const {
     f(body);
 }
 
+// A coroutine's return stores its values (TypeCheck::CheckCoroReturn):
+// each is then the right-hand side of one of `stores`.
 inline void Return::Children(const function<void(Node *)> &f) const {
+    if (finishes) {
+        for (auto s : stores) f(s);
+        return;
+    }
     for (auto v : vals) f(v);
 }
 
 inline void Break::Children(const function<void(Node *)> &f) const { CH(val); }
+inline void Yield::Children(const function<void(Node *)> &f) const { CH(val); }
+
+// Whether the code under n has a yield: a suspension point, across which a
+// C local of the resume function keeps nothing.
+inline bool HasYield(const Node *n) {
+    if (!n) return false;
+    if (Is<Yield>(n)) return true;
+    auto found = false;
+    n->Children([&](Node *c) { found = found || HasYield(c); });
+    return found;
+}
 
 inline void FunVal::Children(const function<void(Node *)> &f) const { f(body); }
 
@@ -610,9 +643,15 @@ inline void IncDec::Children(const function<void(Node *)> &f) const { f(lval); }
 // The direct children of a checked node that run. A call's trailing block
 // (Call::trailing) is the unchecked template; what runs is the instance
 // typecheck checked into Call::fvbody. Every walk over checked trees --
-// the optimizer's, BCE's, codegen's -- takes this in place of Children.
+// the optimizer's, BCE's, codegen's -- takes this in place of Children. A
+// call of a coroutine from another's body runs as the block that stands for
+// it (Call::lowered), and as nothing else.
 inline void RunChildren(Node *n, const function<void(Node *)> &f) {
     if (auto c = Is<Call>(n)) {
+        if (c->lowered) {
+            f(c->lowered);
+            return;
+        }
         f(c->callee);
         for (auto a : c->args) f(a);
         if (c->fvbody) f(c->fvbody);
@@ -620,6 +659,77 @@ inline void RunChildren(Node *n, const function<void(Node *)> &f) {
         return;
     }
     n->Children(f);
+}
+
+// A clause, or a conjunct of one, as a message shows it, without the
+// parentheses a dump adds. With the arguments of a call, they are in the
+// place of the parameters it names; empty then where that leaves it as it was
+// written, or where an argument takes more than a few words. The claims
+// report can give identifiers positional names without touching field names.
+inline string RequirementText(const Requirement &r, const vector<Node *> *args = nullptr,
+                              const function<string(string_view)> &rename = {}) {
+    auto named = false, fits = true;
+    auto binds = [](const Node *n) {   // How tightly, among what a clause holds.
+        auto b = Is<Binary>(n);
+        if (!b) return Is<AsCast>(n) ? 3 : 4;
+        return b->op == T_MUL || b->op == T_DIV || b->op == T_MOD ? 2
+               : b->op == T_PLUS || b->op == T_MINUS              ? 1 : 0;
+    };
+    auto text = [&](const Node *n) {
+        string s;
+        if (auto u = Is<Unary>(n); u && u->op == T_MINUS && Is<IntLit>(u->child)) {
+            s = "-";
+            n = u->child;
+        }
+        n->Dump(s, 0);
+        return s;
+    };
+    function<string(const Node *, int)> show = [&](const Node *n, int least) {
+        string s;
+        if (auto id = Is<Ident>(n)) {
+            if (rename) return rename(id->name);
+            s = id->name;
+            for (size_t i = 0; args && i < r.sf->params.size() && i < args->size(); i++) {
+                if (r.sf->params[i].name != id->name) continue;
+                const Node *a = (*args)[i];
+                if (auto u = Is<Unary>(a); u && u->op == T_BITAND) a = u->child;
+                auto was = s;
+                s = text(a);
+                fits = fits && s.size() <= 40 && s.find('\n') == string::npos;
+                named = named || s != was;
+                // A dump encloses an operation in parentheses of its own.
+                if (Is<Binary>(a) && binds(a) >= least) s = s.substr(1, s.size() - 2);
+                else if (Is<AsCast>(a) && binds(a) < least) s = cat("(", s, ")");
+                break;
+            }
+            return s;
+        }
+        if (auto d = Is<Dot>(n)) return cat(show(d->obj, 4), ".", d->name);
+        if (auto u = Is<Unary>(n)) {
+            auto x = show(u->child, 4);
+            if (u->op == T_MINUS && x.starts_with("-")) return cat("-(", x, ")");
+            return cat(TName(u->op), x);
+        }
+        if (auto ac = Is<AsCast>(n)) {
+            string t;
+            ac->type->Dump(t);
+            return cat("(", show(ac->child, 4), ac->unchecked ? " as! " : " as ", t, ")");
+        }
+        auto b = Is<Binary>(n);
+        if (!b) return text(n);
+        // Only the operators every reader ranks alike go without.
+        auto own = binds(n);
+        auto cmp = b->op == T_LT || b->op == T_LTEQ || b->op == T_GT || b->op == T_GTEQ ||
+                   b->op == T_EQ || b->op == T_NEQ;
+        if (b->op == T_ANDAND) return cat(show(b->left, 0), " && ", show(b->right, 0));
+        s = cat(show(b->left, cmp ? 1 : own ? own : 4), " ", TName(b->op), " ",
+                show(b->right, cmp ? 1 : own ? own + 1 : 4));
+        return !cmp && own < least ? cat("(", s, ")") : s;
+    };
+    dumpwritten = true;
+    auto s = show(r.cond, 0);
+    dumpwritten = false;
+    return args && (!named || !fits) ? string() : s;
 }
 
 // The nodes of a checked tree that run, itself included.
@@ -676,12 +786,64 @@ inline bool MayReachLocal(Node *n, const VarDef *v) {
     return found;
 }
 
+// Whether evaluating n may write local v or an array it holds: a store into v
+// itself, or, where anything in n may lead to v (MayReachLocal), one through a
+// reference, slice or holder, and a call that writes storage outside its own
+// activation. An inlined body's parameters do not say where they lead, so the
+// whole of n is asked. A pop or a clear leaves the elements in place, and a
+// value already returned has its count.
+inline bool MayWriteLocal(Node *n, const VarDef *v) {
+    auto writes = [](FnSpec *s) {
+        if (!s) return true;
+        if (s->sf->isextern) {
+            for (auto t : s->argtypes)
+                if ((t->kind == TY_REF || t->kind == TY_SLICE) && !t->cq) return true;
+            return false;
+        }
+        return s->incycle || !s->classwrites.empty() || !s->outerwrites.empty();
+    };
+    auto callwrites = [&](Call *c) {
+        for (auto &[t, s] : c->fmtspecs) if (writes(s)) return true;
+        for (auto s : c->dispatch) if (writes(s)) return true;
+        if (c->builtin >= 0) {
+            auto &d = BuiltinByKind(c->builtin);
+            return (d.flags & (BF_WRITE | BF_OUTARG)) &&
+                   (!(d.flags & BF_SHRINKS) || c->builtin == B_RESIZE);
+        }
+        return c->dispatch.empty() && !c->fvbody && writes(c->spec);
+    };
+    auto direct = false, indirect = false;
+    function<void(Node *)> walk = [&](Node *m) {
+        if (!m) return;
+        Node *into = nullptr;
+        if (auto a = Is<Assign>(m)) into = a->lval;
+        else if (auto i = Is<IncDec>(m)) into = i->lval;
+        else if (auto c = Is<Call>(m); c && !c->lowered) indirect = indirect || callwrites(c);
+        while (into) {
+            if (auto d = Is<Dot>(into)) into = d->obj;
+            else if (auto x = Is<Index>(into)) into = x->obj;
+            else break;
+        }
+        if (into) {
+            auto id = Is<Ident>(into);
+            auto d = id ? id->vdef : nullptr;
+            if (d && d == v) direct = true;
+            else if (!d || !d->type || d->type->kind == TY_REF || d->type->kind == TY_SLICE ||
+                     d->contents.unknown || !d->contents.alts.empty()) indirect = true;
+        }
+        RunChildren(m, walk);
+    };
+    walk(n);
+    return direct || (indirect && MayReachLocal(n, v));
+}
+
 // The local a function or inlined body builds at its result destination
 // (§7.3): the top-level local that a `return` to `target` hands back in
 // position `resultidx`, when no other return there hands back another one,
-// and every other value returned there is built without reaching it. That
-// value is constructed behind the local's elements and moved down over them,
-// as every exit's value is that finds part of a value at its destination.
+// no later value of its return writes it, and an alternate value there
+// neither reaches it nor is followed by a value that does. An alternate is
+// built behind the local's elements and moved down over them, like any exit's
+// value built at a partly used destination.
 // Null when there is no such local; then `stop`, if given, names the local a
 // return hands back and says what stood in the way where there is one.
 struct NamedResultStop {
@@ -696,7 +858,7 @@ inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nret
     // channels into locals of its own, which are not at a return destination.
     set<const VarDef *> toplocals;
     for (auto st : fnbody->stmts)
-        if (auto vd = Is<VarDecl>(st); vd && vd->defs.size() == 1)
+        if (auto vd = Is<VarDecl>(st); vd && vd->defs.size() == 1 && !vd->defs[0]->neverresult)
             toplocals.insert(vd->defs[0]);
     const VarDef *cand = nullptr;
     vector<Node *> others;
@@ -712,17 +874,29 @@ inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nret
         if (!id || !id->vdef || !toplocals.count(id->vdef)) {
             if (all_returns) stopped("not every return gives it", val);
             else others.push_back(val);
-            return;
+            return false;
         }
         if (cand && cand != id->vdef)
             stopped(cat("another return hands back `", id->vdef->name, "`"), val);
         if (!cand) cand = id->vdef;
+        return true;
     };
     function<void(Node *)> walk = [&](Node *n) {
         if (!n) return;
         if (auto r = Is<Return>(n); r && (r->target == target || (all_returns && !r->target))) {
-            if (r->vals.size() != nrets) stopped("a return forwards several results of a call", r);
-            else consider(r->vals[resultidx]);
+            if (r->vals.size() != nrets) {
+                stopped("a return forwards several results of a call", r);
+            } else if (consider(r->vals[resultidx])) {
+                // A later value does not change one before it (§7.3).
+                for (size_t j = resultidx + 1; j < nrets; ++j)
+                    if (MayWriteLocal(r->vals[j], Is<Ident>(r->vals[resultidx])->vdef))
+                        stopped("a later value of the return may write it", r->vals[j]);
+            } else if (!all_returns) {
+                // Results are emitted in order. An alternate can overwrite
+                // the local's storage before the remaining values see it.
+                for (size_t j = resultidx + 1; j < nrets; ++j)
+                    others.push_back(r->vals[j]);
+            }
         }
         RunChildren(n, walk);
     };

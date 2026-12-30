@@ -415,6 +415,7 @@ inline void CodeGen::ResetFnState() {
     stkmax = 0;
     ind = 1;
     termjump = false;
+    fnsimd = SL_NONE;
 }
 
 // The element-run twin of a spec (C.3): same body compiled to emit raw
@@ -438,7 +439,7 @@ inline string CodeGen::EnsureEr(FnSpec *sp) {
     auto name = Unique(cat(sinfo[sp].cname, "_er"));
     ernames[sp] = name;
     auto ret = SigRet(sp), params = SigParams(sp, false, true);
-    Append(protos, "static ", FnAttrs(sp), ret, " ", name, "(", params, ");\n");
+    Append(protos, FnLinkage(), FnAttrs(sp), ret, " ", name, "(", params, ");\n");
     erqueue.push_back(sp);
     return name;
 }
@@ -487,8 +488,10 @@ inline vector<string> CodeGen::SplitBraceInit(const string &init) {
 // Moves every declaration of an aggregate-typed C local (a struct, array,
 // slice or header typedef; never a scalar or a pointer) out of a finished
 // body into a block of declarations for the function's opening brace,
-// leaving an initializer behind as an assignment. MSVC 19.44 through 19.51
-// at any optimization level miscompiles a read through a *copy* of a
+// leaving an initializer behind as an assignment.
+// C compiler bug workaround [msvc-block-local-address] (test/cc_bugs/README.md):
+// MSVC 19.44 through 19.51 at any optimization level miscompiles a read
+// through a *copy* of a
 // struct that holds the address of a block-scoped local -- the local's
 // stores are treated as dead -- and a slice of a fixed array declared in
 // a loop body, passed to an inlined callee, is exactly that shape. A local
@@ -600,17 +603,26 @@ inline string CodeGen::HoistAggregateDecls(string &b) {
     return decls;
 }
 
-// A simd function (§7.12): its body once per instruction-set level above
-// the baseline, each under that level's target attribute and compiled where
-// the C compiler supports the level (GS_SIMD, runtime.h), then the baseline
-// under the function's own name, which starts by calling the highest
-// version the CPU supports. Callers, prototypes and function values see one
-// function. Every version computes what the baseline does: the C is the
-// same text, its integer semantics are spelled out, and runtime.h keeps the
-// C compiler from fusing a multiply and an add into one rounding in any of
-// them, which the wider instruction sets would otherwise let it do.
-inline void CodeGen::EmitSimdVersions(FnSpec *sp, const string &name, const string &params,
-                                      const string &fnbody, vector<string> &names) {
+// A function with versions (§7.12, §11.3): a simd fn, and any function
+// whose C holds a `simd for`, which is the function the loop was inlined
+// into or the body of the `par for` around it. Its body is written once per
+// instruction-set level above the baseline, each under that level's target
+// attribute and compiled where the level is above what the program is built
+// for and the C compiler gains from it (GS_SIMD_VERSION, runtime.h, of
+// whether the function is a simd fn and whether a loop of its was lowered
+// to lanes), then the baseline under the function's own name, which starts
+// by calling the highest version the CPU supports. Callers, prototypes and
+// function values see one function. Every version computes what the
+// baseline does: the C is the same text, its integer semantics are spelled
+// out, and runtime.h keeps the C compiler from fusing a multiply and an add
+// into one rounding in any of them, which the wider instruction sets would
+// otherwise let it do.
+inline void CodeGen::EmitSimdVersions(bool declared, bool lowered, const string &linkage,
+                                      const string &ret, const string &name, const string &params,
+                                      const string &fnbody, vector<string> *names) {
+    auto test = [&](int lv) {
+        return cat("GS_SIMD_VERSION(", lv, ", ", declared ? 1 : 0, ", ", lowered ? 1 : 0, ")");
+    };
     // The parameter list is `type name` declarations whose types are
     // typedef names or pointers to them; the names forward the call.
     string args;
@@ -625,28 +637,35 @@ inline void CodeGen::EmitSimdVersions(FnSpec *sp, const string &name, const stri
             b = e + 1;
         }
     }
-    auto ret = SigRet(sp);
     vector<string> versions(SIMD_LEVELS + 1);
+    string any;
     // Every version above the baseline has FMA, so math's mul_add fuses in
     // it whatever the target's mode (runtime.h).
     for (int lv = SIMD_LEVELS; lv >= 1; lv--) {
         versions[lv] = Unique(cat(name, "_simd", lv));
-        names.push_back(versions[lv]);
-        Append(code, "#if GS_SIMD >= ", lv,
+        if (names) names->push_back(versions[lv]);
+        Append(any, any.empty() ? "" : " || ", test(lv));
+        // A lowered simd for in it (codegen_spmd.h) counts its lanes in the
+        // version's registers: 256 bits at level 1, 512 at level 2.
+        Append(code, "#if ", test(lv), "\n#undef GS_VBITS\n#define GS_VBITS ",
+               lv == 1 ? 256 : 512,
                "\n#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE fused\nGS_SIMD_TARGET", lv,
                " static ", ret, " ", versions[lv], "(", params, ") {\n", fnbody,
-               "}\n#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE GS_MUL_ADD_BASE\n#endif\n");
+               "}\n#undef GS_MUL_ADD_MODE\n#define GS_MUL_ADD_MODE GS_MUL_ADD_BASE\n#undef GS_VBITS\n"
+               "#define GS_VBITS GS_VBITS_BASE\n#endif\n");
     }
-    Append(code, "static ", ret, " ", name, "(", params, ") {\n",
-           "#if GS_SIMD >= 1\n    switch (gs_simd_level()) {\n");
+    // A level without a version, the program's own among them, falls out of
+    // the switch into the baseline.
+    Append(code, linkage, ret, " ", name, "(", params, ") {\n",
+           "#if ", any, "\n    switch (gs_simd_level()) {\n");
     for (int lv = SIMD_LEVELS; lv >= 1; lv--) {
-        if (lv > 1) Append(code, "#if GS_SIMD >= ", lv, "\n");
         auto call = cat(versions[lv], "(", args, ")");
+        Append(code, "#if ", test(lv), "\n");
         if (ret == "void") Append(code, "    case ", lv, ": ", call, "; return;\n");
         else Append(code, "    case ", lv, ": return ", call, ";\n");
-        if (lv > 1) Append(code, "#endif\n");
+        Append(code, "#endif\n");
     }
-    Append(code, "    }\n#endif\n", fnbody, "}\n\n");
+    Append(code, "    default: break;\n    }\n#endif\n", fnbody, "}\n\n");
 }
 
 inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
@@ -655,8 +674,13 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     emiter = er;
     ResetFnState();
     spexpr = curinfo->needssp ? "gs_sp" : "0";
-    FindRefAliases(sp);
-    PlanTopClasses(sp);
+    // A resume function aliases no reference and caches no stack top: a
+    // yield would leave either in a C local it does not keep.
+    if (!sp->sf->coro) {
+        FindRefAliases(sp);
+        PlanTopClasses(sp);
+    }
+    corolabels.clear();
     markers = true;
     // The prologue is the declaration's line, where a breakpoint on the
     // function stops.
@@ -707,7 +731,17 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
             fdstsaves.push_back(cat("gs_fdst_", tid, "_", i, " = ", sav, ";"));
         }
     }
-    for (auto st : sp->body->stmts) GenStmt(st);
+    // A coroutine's parameters are read out of the frame before the switch
+    // that continues the body, by every resume.
+    auto entered = !sp->sf->coro;
+    for (auto st : sp->body->stmts) {
+        if (auto vd = Is<VarDecl>(st); !entered && !(vd && vd->coroparam >= 0)) {
+            MarkCoroEntry();
+            entered = true;
+        }
+        GenStmt(st);
+    }
+    if (!entered) MarkCoroEntry();
     if (auto tail = sp->body->tail) {
         auto asvalue = !sp->rets.empty();
         if (auto fi = Is<IfExpr>(tail); fi && !fi->elseb) asvalue = false;
@@ -723,7 +757,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     }
     if (!termjump) {
         if (curinfo->cret >= 0) {
-            L("GS_UNREACHABLE(", LocArgs(sp->sf->line), ");");
+            L("GS_UNREACHABLE(", DebugLocArgs(sp->sf->line), ");");
             auto d = T();
             L(CT(sp->rets[curinfo->cret]), " ", d, " = {0};");
             L("return ", d, ";");
@@ -743,8 +777,16 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     // grows, and where it grows it, is known.
     auto plan = PlanTopCaches();
     auto bodyout = ExpandTopMarkers(body, plan);
-    assert(bodyout.find("@@gs") == string::npos);
+    assert(bodyout.find("\037gs") == string::npos);
     auto decls = HoistAggregateDecls(bodyout);
+    if (sp->sf->coro) {
+        auto at = bodyout.find(COROMARK);
+        assert(at != string::npos);
+        auto from = bodyout.rfind('\n', at);
+        from = from == string::npos ? 0 : from + 1;
+        auto to = bodyout.find('\n', at);
+        bodyout.replace(from, to + 1 - from, CoroEntry(sp));
+    }
     string fnbody = paramcopies + decls;
     // A whole-body cache loads at entry; a per-loop one declares and loads
     // itself at its loop's edge.
@@ -766,8 +808,10 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     if (linedirs) MapFunction(sp, name);
     SpecText st { sp, er, code.size(), 0, { name } };
     LineDir(code, sp->sf->line);
-    if (sp->sf->issimd) EmitSimdVersions(sp, name, params, fnbody, st.names);
-    else Append(code, "static ", FnAttrs(sp), ret, " ", name, "(", params, ") {\n", fnbody,
+    if (sp->sf->issimd || fnsimd)
+        EmitSimdVersions(sp->sf->issimd, fnsimd == SL_LANES, FnLinkage(), ret, name, params, fnbody,
+                         &st.names);
+    else Append(code, FnLinkage(), FnAttrs(sp), ret, " ", name, "(", params, ") {\n", fnbody,
                 "}\n\n");
     if (linedirs) Append(code, LINE_RESET, "\n");
     st.end = code.size();
@@ -788,7 +832,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
 // relative references -- leaving the value to gs_init_globals. A global
 // that is static data itself stands for its initializer, spelled out
 // again, since a C initializer cannot read another object.
-inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
+inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out, int64_t budget) {
     if (!n || !t || !IsFix(t) || HasRelRef(t)) return false;
     if (auto id = Is<Ident>(n)) {
         auto it = id->vdef ? gstatic.find(id->vdef) : gstatic.end();
@@ -797,10 +841,20 @@ inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
         if (it == gstatic.end() ||
             !(TEq(id->vdef->type, t) || (t->kind == TY_INT && id->vdef->type->kind == TY_INT)))
             return false;
-        return StaticInitX(it->second, t, out);
+        return StaticInitX(it->second, t, out, budget);
     }
     switch (t->kind) {
         case TY_INT: {
+            if (auto c = Is<AsCast>(n); c && c->totype && c->totype->ix) {
+                auto at = c->totype->ix->arr ? c->totype->ix->arr->type : nullptr;
+                if (at && IsArrayKind(at, A_FIXED))
+                    return StaticInitX(c->child, ast.NoIndex(c->totype), out, budget);
+                return false;
+            }
+            if (Is<NullLit>(n) && IsIndexOpt(t)) {
+                out = IndexNullX(t);
+                return true;
+            }
             auto i = Is<IntLit>(n);
             if (!i || t->intstorage == IS_VARINT) return false;
             out = i->val < 0 && t->intstorage == IS_U64 ? cat((uint64_t)i->val, "ULL")
@@ -828,7 +882,7 @@ inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
             for (size_t fi = 0; fi < si->st->fields.size(); fi++) {
                 if (si->st->fields[fi].ispad) continue;   // Pads zero-fill.
                 string fx;
-                if (!StaticInitX(sl->InitFor((int)fi), si->ftypes[fi], fx)) return false;
+                if (!StaticInitX(sl->InitFor((int)fi), si->ftypes[fi], fx, budget)) return false;
                 Append(s, any ? ", " : "", ".", Sanitize(si->st->fields[fi].name),
                        " = ", fx);
                 any = true;
@@ -843,18 +897,18 @@ inline bool CodeGen::StaticInitX(Node *n, TypeExpr *t, string &out) {
             if (k < 1) return false;
             string s = "{ { ";
             if (auto str = Is<StrLit>(n)) {
-                if (k > MAXSTATICELEMS || !IsU8(a.sub) || (int64_t)str->val.size() != k) return false;
+                if (k > budget || !IsU8(a.sub) || (int64_t)str->val.size() != k) return false;
                 for (int64_t e = 0; e < k; e++)
                     Append(s, e ? ", " : "", (int)(uint8_t)str->val[(size_t)e]);
             } else if (auto al = Is<ArrayLit>(n)) {
                 string ex;
                 if (al->fillval) {
-                    if (k > MAXSTATICELEMS || !StaticInitX(al->fillval, a.sub, ex)) return false;
+                    if (k > budget || !StaticInitX(al->fillval, a.sub, ex, budget / k)) return false;
                     for (int64_t e = 0; e < k; e++) Append(s, e ? ", " : "", ex);
                 } else {
                     if ((int64_t)al->elems.size() != k) return false;
                     for (int64_t e = 0; e < k; e++) {
-                        if (!StaticInitX(al->elems[(size_t)e], a.sub, ex)) return false;
+                        if (!StaticInitX(al->elems[(size_t)e], a.sub, ex, budget)) return false;
                         Append(s, e ? ", " : "", ex);
                     }
                 }
@@ -928,14 +982,14 @@ inline void CodeGen::EmitGlobalDecls() {
                 // be assigned as a whole.
                 if (!d->isvar && d->type->cq && !PrefVar(d) &&
                     StaticInitX(g->inits[di], d->type, init)) {
-                    Append(data, "static const ", VarCT(d), " ", name, " = ", init, ";\n");
+                    StaticData(data, cat("const ", VarCT(d), " ", name), init);
                     gstatic[d] = g->inits[di];
                     gnames[d] = cat("(*(", VarCT(d), " *)&", name, ")");
                 } else if (!d->isvar && d->type->cq && !PrefVar(d) && IsFlatFixed(d->type)) {
                     // Written once, by gs_init_globals before any worker
                     // exists (a long fill, say), then read in place by every
                     // instance: a static all the same, if not a const one.
-                    Append(data, "static ", VarCT(d), " ", name, ";\n");
+                    Append(data, DataLinkage(), VarCT(d), " ", name, ";\n");
                     gshared.insert(d);
                     gnames[d] = name;
                 } else {
@@ -999,6 +1053,7 @@ inline void CodeGen::EmitGlobalInit() {
     cscopes.clear();
     stackown[nullptr] = std::max(stackown[nullptr], stkmax);
     auto decls = HoistAggregateDecls(body);
+    EmitIndexOptLimits(code);
     Append(code, "static void gs_init_globals(void) {\n");
     code += decls;
     code += body;
@@ -1013,14 +1068,40 @@ inline void CodeGen::EmitGlobalInit() {
 // (at most, for a bound) the length of the array t names (§3.11).
 inline string CodeGen::IndexTypeCheck(const string &x, TypeExpr *t, Line ln) {
     auto n = GlobalLenLv(t->ix->arr);
-    if (!t->ix->upto) return cat("GS_IDX(", x, ", ", n, ", ", LocArgs(ln), ")");
+    if (!t->ix->upto) return cat("GS_IDX(", x, ", ", n, ", ", LocArgs(ln, AB_CONVERSION), ")");
     return cat("((uint64_t)(", x, ") <= (uint64_t)(", n, ") ? (", x, ") : (gs_idxfail((int64_t)(",
-               x, "), (", n, "), ", LocArgs(ln), "), (int64_t)0))");
+               x, "), (", n, "), ", LocArgs(ln, AB_CONVERSION), "), (int64_t)0))");
+}
+
+// The null of optional index type t (§3.11).
+inline string CodeGen::IndexNullX(TypeExpr *t) {
+    return cat("((", IntCT(t->intstorage), ")", IndexNull(t->intstorage), "ull)");
+}
+
+// A `u32 in? a` of a grow-only array names every element a may have only
+// while a's stack has no room for 2^32 of them. The reservation is the C
+// preprocessor's to know (EmitRelRangeCheck).
+inline void CodeGen::EmitIndexOptLimits(string &out) {
+    set<VarDef *> seen;
+    for (auto t : ast.alltypes) {
+        if (!IsIndexOpt(t) || t->intstorage != IS_U32 || !t->ix->arr) continue;
+        auto at = t->ix->arr->type;
+        if (!at || !IsArrayKind(at, A_GROW) || !seen.insert(t->ix->arr).second) continue;
+        auto size = std::max<int64_t>(FixedSize(at->arr->sub), 1);
+        Append(out, "#if GS_STACK_RESERVE / ", size, " > 0xffffffffull\n#error \"u32 in? ",
+               t->ix->arr->name, " has no value left for null: ", t->ix->arr->name,
+               " may grow past 2^32 - 1 elements in a stack of GS_STACK_RESERVE bytes; make it "
+               "a u64 in? (goose_spec.md 3.11)\"\n#endif\n");
+    }
 }
 
 // A resizable global's receiving lvalue: its header's count, or the
-// whole frame object.
-inline string CodeGen::GlobalLenLv(VarDef *d) { return RzLenLv(d->type, gnames[d]); }
+// whole frame object. For a fixed-size global array (index types), its
+// compile-time length constant.
+inline string CodeGen::GlobalLenLv(VarDef *d) {
+    if (d->type && IsArrayKind(d->type, A_FIXED)) return IntStr(ArrSize(d->type->arr));
+    return RzLenLv(d->type, gnames[d]);
+}
 
 inline void CodeGen::InitGlobalStack(VarDef *d) {
     auto stk = gstks[d];
@@ -1044,13 +1125,13 @@ inline void CodeGen::InitGlobalStack(VarDef *d) {
 }
 
 inline void CodeGen::EmitProgramInit() {
-    Append(data, "static int gs_program_initialized;\n");
+    Append(data, DataLinkage(), "int gs_program_initialized;\n");
     // What an export's wrapper admits a call on (§7.11): 0 on a thread other
     // than the one the program started on, 1 there while no Goose code runs,
     // 2 while Goose code runs on the thread. Only 1 does: the export enters
     // at gs_sp 0, over stacks whose tops running Goose code may hold in
     // locals, and on a worker's block it may not even have its stacks.
-    Append(data, "static GS_TLS int gs_entry_state;\n");
+    Append(data, DataLinkage(), "GS_TLS int gs_entry_state;\n");
     // Every function is emitted by now, so the counts are final: the main
     // program's stacks, and the most regions it and any one worker hold.
     // The worker thunks follow, each opening its program's block.
@@ -1073,7 +1154,7 @@ inline void CodeGen::EmitProgramInit() {
     // call one: on the main thread, before any worker exists, so the
     // pointers are written once here and read thereafter without
     // synchronization. A failure to open a library or find a symbol is a
-    // runtime error naming it (design/dynamic_externs.md §4).
+    // runtime error naming it (spec §7.10).
     auto dllibs = DlLibs();
     for (auto sp : usedexterns) dlbinds += !sp->sf->dylib.empty();
     if (!dllibs.empty())
@@ -1097,7 +1178,7 @@ inline void CodeGen::EmitProgramInit() {
             ? "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n" : "";
         Append(code, hostexport, "void goose_init(int argc, char **argv) {\n"
                      "    if (gs_program_initialized) return;\n"
-                     "    gs_program_init(argc, argv);\n",
+                     "    GS_SIMD_REQUIRE();\n    gs_program_init(argc, argv);\n",
                      MainCall(), "    gs_entry_state = 1;\n}\n\n");
         Append(code, hostexport, "void goose_exit(void) {\n"
                      "    if (!gs_program_initialized) return;\n"
@@ -1134,6 +1215,9 @@ inline void CodeGen::EmitExports() {
         vector<string> argv;
         for (size_t i = 0; i < sp->argtypes.size(); i++) {
             auto arg = Unique(cat("gs_export_arg", i));
+            if (sf->params[i].isdistinct)
+                Append(exportprotos, "/* distinct: no other argument may reach storage reachable from ",
+                       arg, ", even indirectly. */\n");
             Append(params, params.empty() ? "" : ", ", CT(sp->argtypes[i]), " ", arg);
             // The host passes by C value; a parameter the callee takes by
             // pointer gets the wrapper's own copy (PtrAbi).
@@ -1229,9 +1313,707 @@ inline void CodeGen::EmitMain() {
     // The raise is the runtime's, before gs_program_init records the stack
     // bounds. On Linux the generated main is what a built executable runs;
     // a JIT run of this same main does it again, after goose's own main.
-    Append(code, "int main(int argc, char **argv) {\n    gs_raise_main_stack();\n"
-                 "    gs_program_init(argc, argv);\n",
+    Append(code, "int main(int argc, char **argv) {\n    GS_SIMD_REQUIRE();\n"
+                 "    gs_raise_main_stack();\n    gs_program_init(argc, argv);\n",
            MainCall(), "    gs_rt_stats();\n    return 0;\n}\n");
+}
+
+// ------------------------------------------------------------------
+// par for (§11.3, implementation.md §6.16). The body of a `par for`
+// becomes a function of a chunk of the loop's range (EmitParBody): the
+// variables it captures reach it as a nested function's free variables do,
+// so VarLoc spells them as it would there, and the chunk's bounds, the
+// sequence it walks and the range's start come first. The loop itself
+// evaluates its range or sequence once, packs those and the free-variable
+// arguments into an environment struct, and hands the runtime's pool a
+// thunk that unpacks it (GenParFork). The body is stackless: it owns no
+// data stack, and the checker admitted no local that would need one.
+//
+// A loop with a float reduction (a `reduce var`, §11.3) is outlined the
+// same way whether `par` or not: its range is cut into at most GS_RED_BLOCKS
+// blocks of equal share, the thunk's range is the block indices, and the
+// body accumulates a block's iterations in GS_RED_LANES lanes by their
+// position in it, folding the lanes in order into the block's value; the
+// fork folds the blocks' values in order into the variable. The shape
+// depends on the range alone, so the result is the same whatever the chunk
+// count and the same for `simd for` as for `par for`. Multiple updates in
+// one iteration accumulate in a lane before reaching the initial value. In a
+// `simd for` or `par simd for` vectors run the lanes (Spmd::Emit).
+
+inline void CodeGen::FindParLoops(FnSpec *owner, Node *n) {
+    if (!n) return;
+    if (auto fl = Is<ForLoop>(n); fl && !fl->reductions.empty()) {
+        // An integer whose accumulations are all gone, being in code that
+        // does not run, is no capture of the body's any more. A float's shape
+        // is the range's whatever is left of it: the blocks' zeros can still
+        // change the sign of the variable's.
+        set<const VarDef *> named;
+        function<void(Node *)> walk = [&](Node *m) {
+            if (!m) return;
+            if (auto id = Is<Ident>(m)) named.insert(id->vdef);
+            RunChildren(m, walk);
+        };
+        walk(fl->body);
+        std::erase_if(fl->reductions, [&](auto &x) {
+            return x.first->type->kind != TY_FLT && !named.count(x.first);
+        });
+    }
+    if (auto fl = Is<ForLoop>(n); fl && fl->Outlined() && !fl->parspec) {
+        ParLoop pl;
+        pl.loop = fl;
+        pl.owner = owner;
+        auto sf = make_unique<SFunction>();
+        parnames.push_back(cat(owner->sf->name, "_par"));
+        sf->name = sf->qname = parnames.back();
+        sf->ns = owner->sf->ns;
+        sf->line = fl->line;
+        sf->isnested = true;
+        sf->outer = owner->sf;
+        auto sp = make_unique<FnSpec>();
+        sp->sf = sf.get();
+        sp->lexparent = owner;
+        sp->body = fl->body;
+        sp->live = true;
+        sp->retsknown = true;
+        sp->id = (int)ast.fnspecs.size() + (int)parloops.size();
+        pl.spec = fl->parspec = sp.get();
+        // The iteration's own variables: the binders and what the body
+        // declares (not what it merely names), which CollectSpecs then
+        // tells from the captures.
+        function<void(VarDef *)> own = [&](VarDef *v) {
+            if (!v) return;
+            v->ownerspec = sp.get();
+            for (auto c : v->components) own(c);
+        };
+        own(fl->vdef);
+        own(fl->idxdef);
+        function<void(Node *)> walk = [&](Node *m) {
+            if (!m) return;
+            if (auto vd = Is<VarDecl>(m)) for (auto d : vd->defs) own(d);
+            if (auto il = Is<ForLoop>(m)) { own(il->vdef); own(il->idxdef); }
+            if (auto me = Is<MatchExpr>(m)) for (auto &arm : me->arms) own(arm.binder);
+            if (auto c = Is<Call>(m)) for (auto fp : c->fvparams) own(fp);
+            RunChildren(m, walk);
+        };
+        walk(fl->body);
+        parsfs.push_back(std::move(sf));
+        parspecs.push_back(std::move(sp));
+        parloopof[fl] = parloops.size();
+        parloops.push_back(pl);
+        FindParLoops(pl.spec, fl->iter);
+        FindParLoops(pl.spec, fl->body);
+        return;
+    }
+    RunChildren(n, [&](Node *ch) { FindParLoops(owner, ch); });
+}
+
+// The declarations of a C parameter list, each as (type, name).
+static vector<pair<string, string>> SplitParams(const string &params) {
+    vector<pair<string, string>> out;
+    if (params == "void") return out;
+    for (size_t b = 0; b <= params.size();) {
+        auto e = std::min(params.find(',', b), params.size());
+        auto nb = e;
+        while (nb > b && (isalnum((unsigned char)params[nb - 1]) || params[nb - 1] == '_')) nb--;
+        auto decl = string_view(params).substr(b, e - b);
+        out.push_back({ string(decl.substr(0, nb - b)), string(decl.substr(nb - b)) });
+        b = e + 1;
+        while (b < params.size() && params[b] == ' ') b++;
+    }
+    return out;
+}
+
+// An owned partition is invariant (§11.3), but evaluating its expression
+// may itself abort. Read only captured variables and struct fields, never
+// a reference narrowed by a guard in the body. The partition check may
+// then run even if a branch skips the call. The index check stays there.
+inline CodeGen::ChunkScope::ChunkScope(CodeGen &_cg, ForLoop *x, const string &lo, const string &hi,
+                                       const function<bool(Node *)> &uniform) : cg(_cg) {
+    if (!x->par) return;
+    auto index = x->iterkind == IK_ARRAY || x->iterkind == IK_SLICE ? x->idxdef : x->vdef;
+    if (!index) return;
+    auto path = [&](Node *n, FieldPath &p) {
+        while (auto d = Is<Dot>(n)) {
+            if (!d->IsField()) return false;
+            p.second.push_back(d->fieldidx);
+            n = d->obj;
+        }
+        auto id = Is<Ident>(n);
+        if (!id || !id->vdef) return false;
+        p.first = id->vdef;
+        auto t = p.first->type;
+        for (auto i = p.second.rbegin(); i != p.second.rend(); ++i) {
+            if (IsPlainRef(t)) t = t->ref->sub;
+            if (t->kind != TY_STRUCT) return false;
+            t = cg.SI(t)->ftypes[(size_t)*i];
+        }
+        if (IsPlainRef(t)) t = t->ref->sub;
+        return t->kind == TY_ARRAY || t->kind == TY_SLICE;
+    };
+    set<pair<FieldPath, FieldPath>> seen;
+    function<void(Node *)> walk = [&](Node *n) {
+        if (!n) return;
+        if (auto c = Is<Call>(n); c && c->ownedchunk) {
+            auto an = c->ArgNodes();
+            auto k = Is<Ident>(an[2]);
+            FieldPath a, b;
+            if (k && k->vdef == index && path(an[0], a) && path(an[1], b) &&
+                (!uniform || uniform(c))) {
+                if (cg.checkedchunks.insert(c).second && !x->Outlined()) local.push_back(c);
+                if (!seen.emplace(a, b).second) return;
+                if (seen.size() == 1) {
+                    cg.L("if (", lo, " < (", hi, ")) {");
+                    cg.ind++;
+                }
+                auto av = cg.ArrayView(cg.RecvLoc(an[0]));
+                auto bv = cg.ArrayView(cg.RecvLoc(an[1]));
+                cg.L("gs_chunk_bounds(", av.len, ", (const gs_i64 *)(", bv.elems, "), ", bv.len,
+                     ", ", cg.LocArgs(c->line, AB_CHUNK), ");");
+                return;
+            }
+        }
+        RunChildren(n, walk);
+    };
+    walk(x->body);
+    if (!seen.empty()) {
+        cg.ind--;
+        cg.L("}");
+    }
+}
+
+inline void CodeGen::GenParFork(ForLoop *x) {
+    auto it = parloopof.find(x);
+    if (it == parloopof.end())
+        Fail(x->line, cat("a ", TypeCheck::ParName(x), " outside a function body is not supported"));
+    auto &pl = parloops[it->second];
+    auto bs = pl.spec;
+    auto &bi = sinfo[bs];
+    if (reportaborts) pl.within = Bodies();
+    auto parloop = (x->par & PF_PAR) != 0;
+    auto blocked = x->HasFloatReduction();
+    if (parloop) usespar = true;
+    auto range = x->iterkind == IK_RANGE || x->iterkind == IK_COUNT;
+    // The range or the sequence, evaluated once, here (§6.5).
+    // The pool orders its endpoints as i64. Flipping the sign bit maps
+    // the full u64 domain to that order without changing any distance.
+    auto bias = range && x->iter->exprtype->intstorage == IS_U64;
+    string lo = bias ? "INT64_MIN" : "0", hi, seq, seqct;
+    if (range) {
+        auto endpoint = [&](const string &s) {
+            return bias ? cat("(int64_t)((uint64_t)(", s, ") ^ (1ULL << 63))")
+                        : cat("(int64_t)(", s, ")");
+        };
+        auto r = Is<RangeExpr>(x->iter);
+        if (r) {
+            auto lx = GenX(r->lo);
+            lo = T();
+            L("int64_t ", lo, " = ", endpoint(lx), ";");
+        }
+        auto hx = GenX(r ? r->hi : x->iter);
+        hi = T();
+        L("int64_t ", hi, " = ", endpoint(hx), ";");
+    } else {
+        auto lv = GenLoc(x->iter);
+        if (lv.t->kind == TY_REF) DerefLoc(lv);
+        auto v = ArrayView(lv);
+        seqct = IsFix(v.elem) && !IsBytesT(v.elem) ? cat(CT(v.elem), " *") : string("uint8_t *");
+        seq = T();
+        L(seqct, seq, " = (", seqct, ")(", v.elems, ");");
+        hi = T();
+        L("int64_t ", hi, " = ", v.len, ";");
+    }
+    ChunkScope checks(*this, x, lo, hi);
+    // A float reduction's loop runs over blocks: the range's length and the
+    // block count cut it in the body (EmitParBody).
+    string len, blocks;
+    if (blocked) {
+        len = T();
+        L("uint64_t ", len, " = ", hi, " > ", lo, " ? (uint64_t)", hi, " - (uint64_t)", lo, " : 0;");
+        blocks = T();
+        L("int64_t ", blocks, " = ", len, " < GS_RED_BLOCKS ? ", len, " : GS_RED_BLOCKS;");
+    }
+    // The environment: the chunk's parameters, then the free variables as
+    // the body declares them (the same list, the names SigParams gives a
+    // prototype), but for a float reduction's variable, which the body
+    // accumulates as its lane and whose block values come as an array.
+    vector<pair<string, string>> frees;
+    for (auto &p : SplitParams(SigParams(bs, false))) {
+        auto i = p.second.compare(0, 2, "fv") == 0 ? atoi(p.second.c_str() + 2) : -1;
+        if (i >= 0 && i < (int)bi.freevars.size() && FloatReduction(x, bi.freevars[i])) continue;
+        frees.push_back(p);
+    }
+    if (!pl.declared) {
+        pl.declared = true;
+        pl.env = Unique(cat("gs_par_env_", bi.cname));
+        pl.thunk = Unique(cat("gs_par_thunk_", bi.cname));
+        string members = "    int64_t gs_base;\n    void *gs_gl;\n", call = "lo, hi, e->gs_base";
+        string params = "int64_t gs_lo, int64_t gs_hi, int64_t gs_base";
+        if (blocked) {
+            Append(members, "    uint64_t gs_n;\n    int64_t gs_nb;\n");
+            call += ", e->gs_n, e->gs_nb";
+            params += ", uint64_t gs_n, int64_t gs_nb";
+        }
+        if (!range) {
+            Append(members, "    ", seqct, "gs_seq;\n");
+            call += ", e->gs_seq";
+            Append(params, ", ", seqct, "gs_seq");
+        }
+        // A reduction's chunk takes its accumulator in place of the
+        // variable: fv<i> is the i-th free variable's parameter (SigParams).
+        for (size_t i = 0; i < frees.size(); i++) {
+            auto &[t, n] = frees[i];
+            Append(members, "    ", t, n, ";\n");
+            Append(params, ", ", t, n);
+            auto k = -1;
+            for (size_t r = 0; r < x->reductions.size(); r++)
+                if (n == cat("fv", FreeVarIndex(bi, x->reductions[r].first))) k = (int)r;
+            if (k >= 0) Append(call, ", &e->gs_red", k, "[chunk]");
+            else Append(call, ", e->", n);
+        }
+        for (size_t r = 0; r < x->reductions.size(); r++) {
+            auto ct = CT(x->reductions[r].first->type);
+            if (FloatReduction(x, x->reductions[r].first)) {
+                Append(members, "    ", ct, " gs_blk", r, "[GS_RED_BLOCKS];\n");
+                Append(params, ", ", ct, " *gs_blk", r);
+                Append(call, ", e->gs_blk", r);
+            } else {
+                Append(members, "    ", ct, " gs_red", r, "[GS_PAR_MAXCHUNKS];\n");
+            }
+        }
+        Append(data, "struct ", pl.env, " {\n", members, "};\n");
+        Append(protos, FnLinkage(), "void ", bi.cname, "(", params, ");\n");
+        Append(protos, FnLinkage(), "void ", pl.thunk, "(int64_t, int64_t, int64_t, void *);\n");
+        // The thunk runs on a pool thread: the program instance is the
+        // forker's (§11.2; gs_gl is thread-local where the program has
+        // workers, and main's one instance otherwise).
+        Append(code, FnLinkage(), "void ", pl.thunk, "(int64_t lo, int64_t hi, int64_t chunk, void *p) {\n"
+                     "    struct ", pl.env, " *e = (struct ", pl.env, " *)p;\n"
+                     "    (void)chunk;\n    gs_gl = e->gs_gl;\n    ", bi.cname, "(", call, ");\n}\n\n");
+    }
+    auto env = T();
+    L("struct ", pl.env, " ", env, ";");
+    L(env, ".gs_base = ", lo, ";");
+    L(env, ".gs_gl = gs_gl;");
+    if (!range) L(env, ".gs_seq = ", seq, ";");
+    if (blocked) {
+        L(env, ".gs_n = ", len, ";");
+        L(env, ".gs_nb = ", blocks, ";");
+    }
+    vector<string> args;
+    // Even a read-only capture has an observable address: a slice the body
+    // stores in an output element can outlive the chunk's call frame.
+    for (auto fv : bi.freevars)
+        if (!FloatReduction(x, fv)) EmitFvArg(fv, args);
+    if (args.size() != frees.size())
+        Fail(x->line, "internal: a par for's environment and its body's parameters disagree");
+    for (size_t i = 0; i < args.size(); i++) L(env, ".", frees[i].second, " = ", args[i], ";");
+    // The thunk's range: the iterations, or a float reduction's blocks.
+    auto flo = blocked ? string("0") : lo, fhi = blocked ? blocks : hi;
+    // Reductions (§11.3). An integer's: every chunk accumulates from the
+    // operator's identity into an element of its own, and the join folds
+    // them in chunk order, so the result is the sequential loop's whatever
+    // the chunk count. A float's: every block does, and the join folds the
+    // blocks in order, a shape the chunk count does not enter.
+    string chunks;
+    auto ints = false;
+    for (auto &[vd, op] : x->reductions) ints = ints || vd->type->kind != TY_FLT;
+    if (ints) {
+        chunks = T();
+        if (parloop) {
+            // One declaration, as -g gathers those at the top of the function.
+            L("int64_t ", chunks, " = 1;");
+            L("#if GS_PAR");
+            L(chunks, " = gs_par_chunks(", flo, ", ", fhi, ");");
+            L("#endif");
+        } else {
+            L("int64_t ", chunks, " = 1;");
+        }
+    }
+    for (size_t r = 0; r < x->reductions.size(); r++) {
+        auto [vd, op] = x->reductions[r];
+        auto flt = vd->type->kind == TY_FLT;
+        auto c = T();
+        L("for (int64_t ", c, " = 0; ", c, " < ", flt ? blocks : chunks, "; ", c, "++) ", env,
+          flt ? ".gs_blk" : ".gs_red", r, "[", c, "] = ", ReduceIdentity(op, vd->type), ";");
+    }
+    // The body is another C function, which reads an array's count and its
+    // stack's top from memory: what this function holds of them in locals
+    // is written back ahead of the fork, as ahead of a call (EmitSpecInvoke),
+    // whichever of them the body reaches.
+    MarkFlush();
+    if (parloop) {
+        L("#if GS_PAR");
+        L("gs_par_for(", pl.thunk, ", &", env, ", ", flo, ", ", fhi, ");");
+        L("#else");
+        L(pl.thunk, "(", flo, ", ", fhi, ", 0, &", env, ");");
+        L("#endif");
+    } else {
+        // A `simd for` with a float reduction: the same shape, on this thread.
+        L(pl.thunk, "(", flo, ", ", fhi, ", 0, &", env, ");");
+    }
+    MarkReload();
+    for (size_t r = 0; r < x->reductions.size(); r++) {
+        auto [vd, op] = x->reductions[r];
+        auto flt = vd->type->kind == TY_FLT;
+        auto loc = VarLoc(vd).s;
+        auto c = T();
+        auto fold = ReduceFold(op, vd->type, loc, cat(env, flt ? ".gs_blk" : ".gs_red", r, "[", c, "]"),
+                               x->line);
+        L("for (int64_t ", c, " = 0; ", c, " < ", flt ? blocks : chunks, "; ", c, "++) ", loc, " = (",
+          CT(vd->type), ")(", fold, ");");
+        // C compiler bug workaround [msvc-dead-loop-guard]: cl 19.51 does not
+        // compile two of these loops in a row where the first result is not used.
+        L("GS_MSVC_BUG_LOOP_END");
+    }
+}
+
+// The position of a free variable in the body's list: its C parameter is fv<i>.
+inline int CodeGen::FreeVarIndex(const SpecInfo &si, const VarDef *v) {
+    for (size_t i = 0; i < si.freevars.size(); i++) if (si.freevars[i] == v) return (int)i;
+    return -1;
+}
+
+inline void CodeGen::EmitParBody(ParLoop &pl) {
+    auto x = pl.loop;
+    auto sp = pl.spec;
+    curspec = sp;
+    curinfo = &sinfo[sp];
+    emiter = false;
+    ResetFnState();
+    spexpr = "0";
+    FindRefAliases(sp);
+    markers = true;
+    PushSc(SC_FN);
+    auto blocked = x->HasFloatReduction();
+    auto frees = SigParams(sp, true);
+    if (blocked) {
+        // A float reduction's variable is the lane the body accumulates, not
+        // a parameter (GenParFork drops it from the environment the same way).
+        string kept;
+        for (auto &p : SplitParams(frees)) {
+            auto lane = false;
+            for (auto &[vd, op] : x->reductions)
+                lane = lane || (vd->type->kind == TY_FLT && p.second == LocalName(vd));
+            if (!lane) Append(kept, kept.empty() ? "" : ", ", p.first, p.second);
+        }
+        frees = kept.empty() ? "void" : kept;
+    }
+    auto range = x->iterkind == IK_RANGE || x->iterkind == IK_COUNT;
+    auto elem = range ? nullptr : x->iter->exprtype->kind == TY_REF
+                                      ? x->iter->exprtype->ref->sub : x->iter->exprtype;
+    if (elem && elem->kind == TY_REF) elem = elem->ref->sub;
+    if (elem) elem = elem->kind == TY_ARRAY ? elem->arr->sub : elem->sub;
+    auto typedelems = elem && !IsBytesT(elem) && IsFix(elem);
+    string params = "int64_t gs_lo, int64_t gs_hi, int64_t gs_base";
+    if (blocked) Append(params, ", uint64_t gs_n, int64_t gs_nb");
+    if (!range) Append(params, ", ", typedelems ? cat(CT(elem), " *") : string("uint8_t *"), "gs_seq");
+    if (frees != "void") Append(params, ", ", frees);
+    if (blocked)
+        for (size_t r = 0; r < x->reductions.size(); r++)
+            if (x->reductions[r].first->type->kind == TY_FLT)
+                Append(params, ", ", CT(x->reductions[r].first->type), " *gs_blk", r);
+    auto iv = LocalName(x->vdef);
+    auto ix = x->idxdef ? LocalName(x->idxdef) : "";
+    auto et = x->vdef->type;
+    ViewScope vs(*this, x->hoistrefs, x->hoistfields);
+    // A chunk's integer reductions, each in a local until its loop is done.
+    std::optional<ReduceLocals> accs;
+    accs.emplace(*this, x);
+    auto header = string("for (int64_t gs_i = gs_lo; gs_i < gs_hi; gs_i++) {");
+    auto atloop = body.size(), atblock = size_t(0), atinit = size_t(0), endinit = size_t(0);
+    auto isflt = [&](size_t r) { return x->reductions[r].first->type->kind == TY_FLT; };
+    auto perlane = [&](const function<string(size_t)> &what) {
+        // The usual count as a constant one, which the C compiler unrolls.
+        for (auto n : { "GS_RED_LANES", "gs_used" }) {
+            L(n[0] == 'G' ? "if (gs_used == GS_RED_LANES) {" : "} else {");
+            for (size_t r = 0; r < x->reductions.size(); r++)
+                if (isflt(r)) L("    for (gs_j = 0; gs_j < ", n, "; gs_j++) ", what(r), ";");
+        }
+        L("}");
+    };
+    auto initlanes = [&]() {
+        perlane([&](size_t r) {
+            auto [vd, op] = x->reductions[r];
+            return cat("gs_lane", r, "[gs_j] = ", ReduceIdentity(op, vd->type));
+        });
+    };
+    if (blocked) {
+        // Over the blocks [gs_lo, gs_hi): block b is its equal share
+        // [gs_s, gs_e) of the range, the first gs_n % gs_nb blocks one
+        // iteration longer, accumulated in GS_RED_LANES lanes by position,
+        // lane k taking the iterations gs_s + k, gs_s + k + GS_RED_LANES, ...
+        // The division is inside the loop, which runs only where there is a
+        // block, so gs_nb is not zero.
+        L("for (int64_t gs_b = gs_lo; gs_b < gs_hi; gs_b++) {");
+        ind++;
+        L("uint64_t gs_q = gs_n / gs_nb;");
+        L("int64_t gs_r = (int64_t)(gs_n % gs_nb);");
+        L("int64_t gs_s = (int64_t)(gs_base + gs_b * gs_q + (gs_b < gs_r ? gs_b : gs_r));");
+        L("int64_t gs_e = gs_s + gs_q + (gs_b < gs_r ? 1 : 0);");
+        L("int gs_j;");
+        atblock = body.size();
+        // A block of fewer iterations leaves the other lanes at the identity,
+        // which changes no fold.
+        L("int gs_used = gs_e - gs_s < GS_RED_LANES ? (int)(gs_e - gs_s) : GS_RED_LANES;");
+        for (size_t r = 0; r < x->reductions.size(); r++) {
+            if (!isflt(r)) continue;
+            auto [vd, op] = x->reductions[r];
+            L(CT(vd->type), " gs_lane", r, "[GS_RED_LANES];");
+        }
+        atinit = body.size();
+        initlanes();
+        endinit = body.size();
+        L("int64_t gs_i0 = gs_s;");
+        header = "for (int64_t gs_k = 0; gs_k < gs_cnt; gs_k++) {";
+    }
+    auto unbias = [&](const char *s) {
+        return range && x->iter->exprtype->intstorage == IS_U64
+                   ? cat("((uint64_t)", s, " ^ (1ULL << 63))") : string(s);
+    };
+    auto bind = [&]() {
+        if (blocked) {
+            L("int64_t gs_i = gs_i0 + gs_k;");
+            for (size_t r = 0; r < x->reductions.size(); r++) {
+                auto vd = x->reductions[r].first;
+                if (vd->type->kind == TY_FLT)
+                    L(CT(vd->type), " *", LocalName(vd), " = &gs_lane", r, "[gs_k];");
+            }
+        }
+        if (range) {
+            // The counter is the chunk's; the binder has the range's type.
+            L(CT(et), " ", iv, " = (", CT(et), ")", unbias("gs_i"), ";");
+            if (!ix.empty()) L("int64_t ", ix, " = (int64_t)((uint64_t)gs_i - (uint64_t)gs_base);");
+            return;
+        }
+        if (!ix.empty()) {
+            if (x->idxdef->type->intstorage != IS_I64)
+                L(CT(x->idxdef->type), " ", ix, " = (", CT(x->idxdef->type), ")gs_i;");
+            else
+                L("int64_t ", ix, " = gs_i;");
+        }
+        auto esz = FixedSize(elem);
+        string el = typedelems ? cat("gs_seq[gs_i]")
+                               : cat("(*(", CT(elem), " *)(gs_seq + gs_i * ", esz, "))");
+        if (elem->kind == TY_REF) {
+            // An element that is a reference binds as the one it holds.
+            Loc loc;
+            loc.t = elem;
+            loc.s = cat("((uint8_t *)&", el, ")");
+            auto val = LoadLoc(loc, et, x->line);
+            L(CT(et), " ", iv, " = ", val, ";");
+        } else if (!x->vdef->copybind) {
+            L(CT(et), " ", iv, " = &", el, ";");
+        } else {
+            FixedLocal(et, iv, el, true);
+            vnames[x->vdef] = iv;
+        }
+    };
+    // A `par simd for`: the chunk's iterations in lanes where the body allows
+    // (codegen_spmd.h), as a `simd for`'s are in the function that holds it
+    // (ForLoop::CgStmt). Over a range the counter is the binder, at the
+    // range's own type, which a chunk's bounds fit as the range's do; over a
+    // sequence it is the index into gs_seq. A chunk starts where the fork cut
+    // it, so neither counter starts at zero.
+    string lowered;  // Under which condition vectors run the loop, or "".
+    // Lane gs_j of a float reduction is one iteration's, the next of block
+    // gs_b, which has gs_left to come and whose value so far is gs_cur<r>.
+    spmdtake = [&](const string &n) {
+        L("for (gs_j = 0; gs_j < ", n, "; gs_j++) {");
+        ind++;
+        for (size_t r = 0; r < x->reductions.size(); r++)
+            if (isflt(r)) {
+                auto [vd, op] = x->reductions[r];
+                auto cur = cat("gs_cur", r), ct = CT(vd->type);
+                L(cur, " = (", ct, ")(", ReduceFold(op, vd->type, cur, cat("gs_lane", r, "[gs_j]"), x->line), ");");
+            }
+        L("if (--gs_left == 0) {");
+        for (size_t r = 0; r < x->reductions.size(); r++)
+            if (isflt(r)) {
+                L("    gs_blk", r, "[gs_b] = gs_cur", r, ";");
+                L("    gs_cur", r, " = ", ReduceIdentity(x->reductions[r].second, x->reductions[r].first->type), ";");
+            }
+        L("    gs_b++;");
+        L("    gs_left = (int64_t)gs_q + (gs_b < gs_r ? 1 : 0);");
+        L("}");
+        ind--;
+        L("}");
+    };
+    // The iterations of a chunk, or of a block a row of its lanes at a time;
+    // `cond` is the condition of the vectors ahead of them.
+    auto scalar = [&](const string &head, const string &cond = {}) {
+        if (blocked) {
+            L("for (; gs_i0 < gs_e;) {");
+            ind++;
+            L("int64_t gs_cnt = gs_e - gs_i0 < GS_RED_LANES ? gs_e - gs_i0 : GS_RED_LANES;");
+        }
+        GenLoopBody(bind, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
+        if (blocked) {
+            if (!cond.empty()) {
+                L("#if ", cond);
+                L("if (gs_short) {");
+                ind++;
+                spmdtake("gs_cnt");
+                ind--;
+                L("}");
+                L("#endif");
+            }
+            L("gs_i0 += gs_cnt;");
+            ind--;
+            L("}");
+        }
+    };
+    // What a block's vectors left, fewer iterations than one has: the rest
+    // of a row, from its lane gs_k0 on.
+    auto rest = [&](const string &ctr, const string &lov, const string &cond) {
+        L("#if ", cond);
+        L("int64_t gs_k0 = (int64_t)((uint64_t)", ctr, " - (uint64_t)", lov, ");");
+        L("gs_i0 += gs_short ? gs_k0 : gs_k0 / GS_RED_LANES * GS_RED_LANES;");
+        L("gs_k0 = gs_short ? 0 : gs_k0 % GS_RED_LANES;");
+        // The vectors set every lane of a longer range's.
+        L("if (gs_short) {");
+        for (size_t r = 0; r < x->reductions.size(); r++)
+            if (isflt(r))
+                L("    for (gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_lane", r, "[gs_j] = ",
+                  ReduceIdentity(x->reductions[r].second, x->reductions[r].first->type), ";");
+        L("}");
+        L("#endif");
+        auto pad = string((size_t)(ind + 1) * 4, ' ');
+        scalar(cat("#if ", cond, "\n", pad, "GS_SPMD_REST\n", pad,
+                   "for (int64_t gs_k = gs_k0; gs_k < gs_cnt; gs_k++) {\n", pad, "#else\n", pad, "GS_SIMD_LOOP\n",
+                   pad, header, "\n", pad, "#endif"), cond);
+    };
+    if (x->par & PF_SIMD) {
+        if (range) {
+            auto r = Is<RangeExpr>(x->iter);
+            auto ct = r ? r->exprtype : x->iter->exprtype;
+            if (!x->idxdef && ct->intstorage == et->intstorage && !x->vdef->refwrite) {
+                auto ict = CT(ct);
+                auto lov = T(), hiv = T();
+                L(ict, " ", lov, " = (", ict, ")", unbias(blocked ? "gs_s" : "gs_lo"), ";");
+                L(ict, " ", hiv, " = (", ict, ")", unbias(blocked ? "gs_e" : "gs_hi"), ";");
+                lowered = SpmdLoop(x, ct, iv, lov, hiv, false, [&](const string &head, const string &cond) {
+                    if (blocked) rest(iv, lov, cond);
+                    else GenLoopBody([]() {}, x->body, Dst {}, head, nullptr, 0, { x->vdef, x->idxdef });
+                });
+            } else {
+                SpmdNote(x, cat("not lowered: a binder of a type of its own, or an index binder "
+                                "(line ", x->line.line, ")"));
+            }
+        } else if (elem->kind != TY_REF &&
+                   !(x->idxdef && (x->idxdef->type->intstorage != IS_I64 || x->idxdef->refwrite))) {
+            ArrView v;
+            v.elems = "gs_seq";
+            v.len = blocked ? "gs_e" : "gs_hi";
+            v.elem = elem;
+            v.typedelems = typedelems;
+            auto ctr = blocked ? T() : string("gs_i"), lov = string(blocked ? "gs_s" : "gs_lo");
+            lowered = SpmdLoop(x, ast.inttypes[IS_I64], ctr, lov, v.len, false,
+                               [&](const string &head, const string &cond) {
+                if (blocked) rest(ctr, lov, cond);
+                else scalar(head);
+            }, &v);
+        } else {
+            SpmdNote(x, cat("not lowered: elements that are references, or an index binder of a "
+                            "type of its own (line ", x->line.line, ")"));
+        }
+    }
+    if (!lowered.empty()) {
+        spmdlowered = true;
+        fnsimd = SL_LANES;
+    } else {
+        if (x->par & PF_SIMD) {
+            fnsimd = std::max(fnsimd, SL_CC);
+            header = cat("GS_SIMD_LOOP\n", string((size_t)ind * 4, ' '), header);
+        }
+        scalar(header);
+    }
+    if (blocked) {
+        if (!lowered.empty()) {
+            L("#if ", lowered);
+            L("if (gs_short) break;");
+            L("#endif");
+        }
+        // The lanes fold in lane order.
+        perlane([&](size_t r) {
+            auto [vd, op] = x->reductions[r];
+            auto blk = cat("gs_blk", r, "[gs_b]"), ct = CT(vd->type);
+            return cat(blk, " = (", ct, ")(",
+                       ReduceFold(op, vd->type, blk, cat("gs_lane", r, "[gs_j]"), x->line), ")");
+        });
+        ind--;
+        L("}");
+    }
+    if (blocked && !lowered.empty()) {
+        // Beside the vectors: of a range short enough for a lane an
+        // iteration, all the blocks in one pass, their iterations being
+        // consecutive; and the integers' lanes, one set for all the blocks.
+        string shorts, ints;
+        auto line = [](string &to, int depth, const auto &...a) {
+            to += string((size_t)depth * 4, ' ');
+            Append(to, a..., "\n");
+        };
+        Append(shorts, "#if ", lowered, "\n");
+        line(shorts, ind + 1, "int gs_short = gs_n <= GS_RED_BLOCKS * GS_RED_LANES;");
+        line(shorts, ind + 1, "int64_t gs_left = gs_e - gs_s;");
+        line(shorts, ind + 1, "if (gs_short) gs_e = (int64_t)(gs_base + gs_hi * gs_q + (gs_hi < gs_r ? gs_hi : gs_r));");
+        Append(ints, "#if ", lowered, "\n");
+        auto anyints = false;
+        for (size_t r = 0; r < x->reductions.size(); r++) {
+            auto [vd, op] = x->reductions[r];
+            auto ct = CT(vd->type), id = ReduceIdentity(op, vd->type);
+            if (isflt(r)) {
+                line(shorts, ind + 1, ct, " gs_cur", r, " = ", id, ";");
+                continue;
+            }
+            anyints = true;
+            line(ints, ind, ct, " gs_ints", r, "[GS_RED_LANES];");
+            line(ints, ind, "for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) gs_ints", r, "[gs_j] = ", id, ";");
+        }
+        Append(shorts, "#endif\n");
+        Append(ints, "#endif\n");
+        body.insert(endinit, "#endif\n");
+        body.insert(atinit, cat("#if ", lowered, "\n", string((size_t)(ind + 1) * 4, ' '),
+                                "gs_used = GS_RED_LANES;\n#else\n"));
+        body.insert(atblock, shorts);
+        if (anyints) {
+            body.insert(atloop, ints);
+            L("#if ", lowered);
+            for (size_t r = 0; r < x->reductions.size(); r++) {
+                if (isflt(r)) continue;
+                auto [vd, op] = x->reductions[r];
+                auto loc = VarLoc(vd).s;
+                auto ct = CT(vd->type);
+                L("for (int gs_j = 0; gs_j < GS_RED_LANES; gs_j++) ", loc, " = (", ct, ")(",
+                  ReduceFold(op, vd->type, loc, cat("gs_ints", r, "[gs_j]"), x->line), ");");
+            }
+            L("#endif");
+        }
+    }
+    accs.reset();
+    if (!termjump) Epilogue("");
+    cscopes.clear();
+    if (stkmax > 0)
+        Fail(x->line, cat("internal: the body of this ", TypeCheck::ParName(x), " uses a data stack"));
+    stackown[sp] = 0;
+    auto plan = PlanTopCaches();
+    auto bodyout = ExpandTopMarkers(body, plan);
+    assert(bodyout.find("@@gs") == string::npos);
+    auto decls = HoistAggregateDecls(bodyout);
+    string fnbody = paramcopies + decls;
+    for (auto &p : poolbases)
+        Append(fnbody, "    uint8_t *", p.second, " = ", gnames[p.first], ".base;\n");
+    fnbody += bodyout;
+    LineDir(code, x->line);
+    if (fnsimd)
+        EmitSimdVersions(false, fnsimd == SL_LANES, FnLinkage(), "void", curinfo->cname, params, fnbody,
+                         nullptr);
+    else Append(code, FnLinkage(), "void ", curinfo->cname, "(", params, ") {\n", fnbody, "}\n\n");
+    // As after any function: the body's statements were written under their
+    // Goose lines, and what follows (a thunk, gs_init_globals) is not.
+    if (linedirs) Append(code, LINE_RESET, "\n");
+    curspec = nullptr;
+    curinfo = nullptr;
+    markers = false;
 }
 
 }  // namespace goose

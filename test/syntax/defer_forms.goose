@@ -18,6 +18,9 @@ fn main() {
         print("multi");
         print("line");
     }
+    defer { let local = 42; }
+    defer { defer n += 0; }
+    defer { const assert true, "ok"; }
     defer {}
     defer {};
     defer {

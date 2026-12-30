@@ -215,7 +215,7 @@ implementation of a benchmark prints the same checksum, and writes
 
 The suite does not benchmark saving and loading relative-reference
 structures or sending them through thread queues. Serialization has since
-been implemented with validation (see `docs/design/serialization.md`). Queues
+been implemented with validation (spec §3.9 and §12). Queues
 can carry the serialized byte image, but cannot directly carry values with
 relative references because those values are not flat (TODO 9).
 

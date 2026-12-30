@@ -26,6 +26,12 @@ static const char *gs_errmsgs[] = {
     "invalid array length",
     "slice not within this array",
     "slice pool span tree is corrupt",
+    "resume of a coroutine that has finished",
+    "resume of a corrupt coroutine frame",
+    "a coroutine was resumed with an answer its yield does not accept",
+    "chunk index out of range",
+    "chunk_at bounds are not non-decreasing within the array",
+    "requires clause not met",
 };
 
 /* Ends the process with `code`, its streams flushed: exit() and every
@@ -36,6 +42,8 @@ static const char *gs_errmsgs[] = {
    runs inside the compiler, where exit() on the main thread returns to it
    instead. */
 static GS_NORETURN void gs_end(int code);
+static GS_NORETURN void gs_end_fail(void);
+static int gs_abort_on_fail = 0;
 
 #include <setjmp.h>
 #include <stdarg.h>
@@ -51,7 +59,7 @@ static GS_NORETURN void gs_end(int code);
 
 GS_API GS_NORETURN void gs_panic(const char *msg) {
     fprintf(stderr, "goose runtime error: %s\n", msg);
-    gs_end(1);
+    gs_end_fail();
 }
 
 /* Where an abort in a contained worker returns to (gs_run_contained), and
@@ -82,7 +90,7 @@ static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, 
         fwrite(msg, 1, (size_t)len, stderr);
         if (file) fprintf(stderr, " (%s:%d)\n", file, line);
         else fputc('\n', stderr);
-        gs_end(1);
+        gs_end_fail();
     }
     memcpy(text, lead, (size_t)pre);
     if (len) memcpy(text + pre, msg, (size_t)len);
@@ -99,7 +107,7 @@ static GS_NORETURN void gs_fail(const void *msg, int64_t len, const char *file, 
 #ifdef GS_HOSTED_JIT
     gs_jit_trace();
 #endif
-    gs_end(1);
+    gs_end_fail();
 }
 
 /* gs_fail with the message printf formats. */
@@ -127,6 +135,32 @@ GS_API GS_NORETURN void gs_exit(int64_t code) {
 
 GS_API GS_NORETURN void gs_idxfail(int64_t i, int64_t n, const char *file, int line) {
     gs_failf(file, line, "index %lld out of bounds (length %lld)", (long long)i, (long long)n);
+}
+
+GS_API void gs_chunk(int64_t len, int64_t k, int64_t n, int64_t *lo, int64_t *hi,
+                     const char *file, int line) {
+    if (n <= 0 || k < 0 || k >= n) gs_abort(GS_E_CHUNK, file, line);
+    /* Run k starts after k runs of base elements and the first min(k, rem)
+       of the longer ones; no product of len and k, which could overflow. */
+    int64_t base = len / n, rem = len % n;
+    *lo = k * base + (k < rem ? k : rem);
+    *hi = *lo + base + (k < rem ? 1 : 0);
+}
+
+GS_API void gs_chunk_bounds(int64_t len, const gs_i64 *bounds, int64_t nbounds,
+                            const char *file, int line) {
+    if (nbounds < 2) return;  /* No valid k: the call itself checks that. */
+    if (bounds[0] < 0 || bounds[nbounds - 1] > len) gs_abort(GS_E_CHUNKBOUNDS, file, line);
+    for (int64_t i = 1; i < nbounds; i++)
+        if (bounds[i] < bounds[i - 1]) gs_abort(GS_E_CHUNKBOUNDS, file, line);
+}
+
+GS_API void gs_chunk_at(int64_t len, const gs_i64 *bounds, int64_t nbounds, int64_t k,
+                        int checked, int64_t *lo, int64_t *hi, const char *file, int line) {
+    if (k < 0 || k >= nbounds - 1) gs_abort(GS_E_CHUNK, file, line);
+    if (!checked) gs_chunk_bounds(len, bounds, nbounds, file, line);
+    *lo = bounds[k];
+    *hi = bounds[k + 1];
 }
 
 GS_API GS_NORETURN void gs_divfail(const char *file, int line) {
@@ -282,7 +316,7 @@ GS_API GS_NORETURN void gs_stack_overflow(const void *at) {
         if ((uintptr_t)at - (uintptr_t)r->base < r->size) {
             char msg[GS_OVERFLOW_TEXT];
             fwrite(msg, 1, gs_overflow_text(msg, r), stderr);
-            gs_end(1);
+            gs_end_fail();
         }
     }
     gs_panic("data stack overflow");
@@ -337,6 +371,7 @@ static LONG WINAPI gs_fault_filter(EXCEPTION_POINTERS *ep) {
         static const char msg[] = "goose runtime error: native call stack overflow\n";
         DWORD written;
         WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, sizeof(msg) - 1, &written, NULL);
+        if (gs_abort_on_fail) return EXCEPTION_CONTINUE_SEARCH;
         ExitProcess(1);
     }
     if (code != STATUS_ACCESS_VIOLATION)
@@ -367,12 +402,14 @@ static LONG WINAPI gs_fault_filter(EXCEPTION_POINTERS *ep) {
                 DWORD written;
                 WriteFile(GetStdHandle(STD_ERROR_HANDLE), nomem, sizeof(nomem) - 1, &written,
                           NULL);
+                if (gs_abort_on_fail) return EXCEPTION_CONTINUE_SEARCH;
                 ExitProcess(1);
             }
             char msg[GS_OVERFLOW_TEXT];
             DWORD written;
             WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, (DWORD)gs_overflow_text(msg, r),
                       &written, NULL);
+            if (gs_abort_on_fail) return EXCEPTION_CONTINUE_SEARCH;
             ExitProcess(1);
         }
     }
@@ -483,6 +520,7 @@ static void gs_fault_handler(int sig, siginfo_t *info, void *ctx) {
             char msg[GS_OVERFLOW_TEXT];
             ssize_t w = write(2, msg, gs_overflow_text(msg, r));
             (void)w;
+            if (gs_abort_on_fail) abort();
             _exit(1);
         }
     }
@@ -490,6 +528,7 @@ static void gs_fault_handler(int sig, siginfo_t *info, void *ctx) {
         static const char msg[] = "goose runtime error: native call stack overflow\n";
         ssize_t w = write(2, msg, sizeof(msg) - 1);
         (void)w;
+        if (gs_abort_on_fail) abort();
         _exit(1);
     }
     /* Not ours: the access faults again under what handled it before, the
@@ -520,7 +559,7 @@ static void gs_regions_init(void) {
     #endif
 }
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__FTLC__)
 /* pthread.h declares it only under _GNU_SOURCE, which would have to come
    before every system header a file includes. */
 int pthread_getattr_np(pthread_t, pthread_attr_t *);
@@ -546,7 +585,7 @@ static void gs_native_stack_init(void) {
     #if defined(__APPLE__)
         hi = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
         lo = hi - pthread_get_stacksize_np(pthread_self());
-    #elif defined(__linux__)
+    #elif defined(__linux__) || defined(__FTLC__)
         pthread_attr_t attr;
         void *base;
         size_t size;
@@ -642,21 +681,32 @@ static GS_NORETURN void gs_end(int code) {
 #endif
 }
 
+/* gs_end(1) for a runtime error, by abort() under GS_ABORT_ON_FAIL. */
+static GS_NORETURN void gs_end_fail(void) {
+    if (gs_abort_on_fail) {
+        if (!gs_end_first()) gs_park();
+        fflush(NULL);
+        abort();
+    }
+    gs_end(1);
+}
+
 /* The smallest a region gets before a refusal is fatal. */
 #define GS_REGION_MIN (1u << 20)
+
+static size_t gs_region_limit(size_t cap);  /* runtime_threads.h */
 
 /* A region of the size new ones currently get. Where the platform refuses
    one, every region from then on is half as large, in whole pages, down to
    GS_REGION_MIN: a smaller region is always safe, since the checks the
    compiler leaves out assume no more than GS_STACK_RESERVE bytes in a
    stack, and the guard gap behind a smaller one aborts growth that much
-   sooner. Workers racing through a refusal may each halve the size once
-   more than needed, or restore a larger one for a moment; it only ever
-   settles downward. */
+   sooner. A worker retrying a reservation observes any smaller limit
+   another worker has found in the meantime. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
     if (gs_nregions >= gs_regions_cap)
         gs_panic("too many data stack regions");
-    size_t usable = gs_region_usable;
+    size_t usable = gs_region_limit(gs_region_reserve);
     uint8_t *p;
     for (;;) {
         p = gs_os_reserve(usable, usable + gs_region_gap);
@@ -664,7 +714,7 @@ GS_API uint8_t *gs_reserve_region(gs_stack *stack) {
         if (usable <= GS_REGION_MIN) gs_panic("cannot reserve data stack address space");
         usable /= 2;
         usable -= usable % gs_region_page;
-        gs_region_usable = usable;
+        usable = gs_region_limit(usable);
     }
     long i = gs_nregions;
     gs_regions[i].base = p;
@@ -1271,10 +1321,18 @@ GS_API int64_t gs_spans_regrow(uint8_t *base, int64_t *n, uint8_t **top, int64_t
    Every x86-64 CPU has SSE2, so the comparisons test blocks of 16 bytes
    without any dispatch. The tables take SSSE3's pshufb, which the CPU is
    asked for as the runtime starts, and a search where either set is of kind
-   5 tests both by their tables. Every AArch64 CPU has NEON, whose TBL does
-   the same lookups, so there both tests run without dispatch. NEON has no
-   movemask: a block's result is narrowed to 4 bits a byte (shrn), which
-   gives one 64-bit word with a nibble for each byte, in order. Without
+   5 tests both by their tables. Where the CPU has AVX2 and the operating
+   system saves its registers, which the runtime also asks as it starts, a
+   search over 32 positions or more tests blocks of 32 bytes instead, by
+   the same comparisons and tables (vpshufb looks up each 16-byte half in a
+   copy of the table), from the loops the 16-byte search is written with.
+   clang and gcc build those loops for AVX2 by a target attribute on their
+   functions alone, and MSVC builds AVX2 intrinsics in any function, so the
+   rest of the program is built for the target as before.
+   Every AArch64 CPU has NEON, whose TBL does the same lookups, so there
+   both tests run without dispatch. NEON has no movemask: a block's result
+   is narrowed to 4 bits a byte (shrn), which gives one 64-bit word with a
+   nibble for each byte, in order. Without
    SSSE3 a search by the tables, and on other targets (and big-endian
    AArch64, and MSVC for ARM64), under TinyCC (which has no intrinsics), or
    over fewer than 16 positions, every search, tests one byte at a time, a
@@ -1325,6 +1383,10 @@ static int64_t gs_scan_pair_bytes(const uint8_t *p, int64_t np, const gs_byteset
 #else
 #include <cpuid.h>
 #endif
+#ifndef _M_ARM64EC
+#define GS_SCAN_AVX2 1
+#include <immintrin.h>
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 /* clang and gcc compile pshufb only into a function that asks for it. */
 #define GS_SSSE3 __attribute__((target("ssse3")))
@@ -1339,6 +1401,45 @@ static int gs_ctz32(unsigned x) {
 #endif
 
 static int gs_cpu_ssse3;
+#ifdef GS_SCAN_AVX2
+static int gs_cpu_avx2;
+
+/* CPUID's EAX to EDX for a leaf (subleaf 0), and XCR0. */
+static void gs_scan_cpuid(uint32_t leaf, uint32_t r[4]) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    int v[4];
+    __cpuidex(v, (int)leaf, 0);
+    for (int i = 0; i < 4; i++) r[i] = (uint32_t)v[i];
+#else
+    __asm__ volatile("cpuid" : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3]) : "a"(leaf), "c"(0));
+#endif
+}
+
+static uint32_t gs_scan_xcr0(void) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    return (uint32_t)_xgetbv(0);
+#else
+    uint32_t lo, hi;
+    __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+    (void)hi;
+    return lo;
+#endif
+}
+
+/* AVX2 (leaf 7, EBX bit 5), with the operating system saving the XMM and
+   YMM registers (leaf 1's OSXSAVE and AVX, then XCR0's bits 1 and 2): a CPU
+   can have it where the system, or a hypervisor, has it off. */
+static int gs_scan_avx2_detect(void) {
+    uint32_t r[4];
+    gs_scan_cpuid(0, r);
+    if (r[0] < 7) return 0;
+    gs_scan_cpuid(1, r);
+    if ((r[2] & (1u << 27 | 1u << 28)) != (1u << 27 | 1u << 28)) return 0;
+    if ((gs_scan_xcr0() & 0x6) != 0x6) return 0;
+    gs_scan_cpuid(7, r);
+    return (r[1] >> 5) & 1;
+}
+#endif
 
 static void gs_scan_init(void) {
 #ifdef _WIN32
@@ -1348,6 +1449,9 @@ static void gs_scan_init(void) {
 #else
     unsigned a, b, c, d;
     gs_cpu_ssse3 = __get_cpuid(1, &a, &b, &c, &d) && ((c >> 9) & 1);
+#endif
+#ifdef GS_SCAN_AVX2
+    gs_cpu_avx2 = gs_cpu_ssse3 && gs_scan_avx2_detect();
 #endif
 }
 
@@ -1407,6 +1511,60 @@ typedef unsigned gs_bmask;
 #define GS_BMASK(v) ((unsigned)_mm_movemask_epi8(v))
 #define GS_BMASK_DROP(m, k) ((m) >> (k))
 #define GS_BMASK_FIRST(m) gs_ctz32(m)
+
+#ifdef GS_SCAN_AVX2
+/* clang and gcc end a function built for AVX2 with vzeroupper, which
+   spares the SSE code after it the upper halves' transition; under MSVC
+   the search clears them itself (GS_AVX2_END) once the AVX2 loop returns. */
+#if defined(__GNUC__) || defined(__clang__)
+#define GS_AVX2 __attribute__((target("avx2")))
+#define GS_AVX2_END() ((void)0)
+#else
+#define GS_AVX2
+#define GS_AVX2_END() _mm256_zeroupper()
+#endif
+
+/* The same tests on 32 bytes: a set's registers hold its 16-byte ones
+   twice, which for the tables is a copy for each half's lookups. */
+typedef struct { __m256i a, b, c, flip; } gs_bsm32;
+
+static GS_AVX2 GS_INLINE void gs_bsm32_init(gs_bsm32 *m, const gs_byteset *s, int tables) {
+    gs_bsm h;
+    gs_bsm_init(&h, s, tables);
+    m->a = _mm256_broadcastsi128_si256(h.a);
+    m->b = _mm256_broadcastsi128_si256(h.b);
+    m->c = _mm256_broadcastsi128_si256(h.c);
+    m->flip = _mm256_broadcastsi128_si256(h.flip);
+}
+
+static GS_AVX2 GS_INLINE __m256i gs_bsm32_test(const gs_bsm32 *m, int k, __m256i x) {
+    __m256i r, t;
+    if (k == 1) {
+        r = _mm256_cmpeq_epi8(x, m->a);
+    } else if (k == 2) {
+        r = _mm256_or_si256(_mm256_cmpeq_epi8(x, m->a), _mm256_cmpeq_epi8(x, m->b));
+    } else if (k == 3) {
+        r = _mm256_or_si256(_mm256_or_si256(_mm256_cmpeq_epi8(x, m->a), _mm256_cmpeq_epi8(x, m->b)),
+                            _mm256_cmpeq_epi8(x, m->c));
+    } else {
+        t = _mm256_sub_epi8(x, m->a);
+        r = _mm256_cmpeq_epi8(_mm256_min_epu8(t, m->b), t);
+    }
+    return _mm256_xor_si256(r, m->flip);
+}
+
+static GS_AVX2 GS_INLINE __m256i gs_bsm32_tables(const gs_bsm32 *m, __m256i x) {
+    __m256i lo = _mm256_shuffle_epi8(m->a, x);
+    __m256i hi = _mm256_shuffle_epi8(m->b, _mm256_xor_si256(x, _mm256_set1_epi8(-128)));
+    __m256i bit =
+        _mm256_shuffle_epi8(m->c, _mm256_and_si256(_mm256_srli_epi16(x, 4), _mm256_set1_epi8(7)));
+    return _mm256_cmpeq_epi8(_mm256_and_si256(_mm256_or_si256(lo, hi), bit), bit);
+}
+
+#define GS_LOAD32(q) _mm256_loadu_si256((const __m256i *)(q))
+#define GS_AND32(x, y) _mm256_and_si256(x, y)
+#define GS_BMASK32(v) ((unsigned)_mm256_movemask_epi8(v))
+#endif
 
 #elif !defined(__TINYC__) && defined(__aarch64__) && !defined(__ARM_BIG_ENDIAN) && \
     (defined(__GNUC__) || defined(__clang__))
@@ -1480,32 +1638,35 @@ static void gs_scan_init(void) {}
 #endif
 
 #if defined(GS_SCAN_SSE2) || defined(GS_SCAN_NEON)
-/* The block loop of a search over n >= 16 positions for the bytes TEST
-   finds in a block. */
-#define GS_ANY_LOOP(TEST)                                                              \
+/* The block loop of a search over n >= W positions for the bytes TEST
+   finds in a block of W bytes, which LOAD loads and MASK turns into a
+   gs_bmask. */
+#define GS_ANY_LOOP_W(TEST, W, LOAD, MASK)                                             \
     int64_t i = 0;                                                                     \
     gs_bmask k;                                                                        \
-    for (; i + 16 <= n; i += 16) {                                                     \
-        k = GS_BMASK(TEST(GS_LOAD(p + i)));                                            \
+    for (; i + (W) <= n; i += (W)) {                                                   \
+        k = MASK(TEST(LOAD(p + i)));                                                   \
         if (k) return i + GS_BMASK_FIRST(k);                                           \
     }                                                                                  \
     if (i == n) return -1;                                                             \
-    k = GS_BMASK_DROP(GS_BMASK(TEST(GS_LOAD(p + n - 16))), 16 - (n - i));              \
+    k = GS_BMASK_DROP(MASK(TEST(LOAD(p + n - (W)))), (W) - (n - i));                   \
     return k ? i + GS_BMASK_FIRST(k) : -1;
 
-/* The same over np >= 16 positions for two sets, d bytes apart. */
-#define GS_PAIR_LOOP(TESTA, TESTB)                                                     \
+/* The same over np >= W positions for two sets, d bytes apart. */
+#define GS_PAIR_LOOP_W(TESTA, TESTB, W, LOAD, MASK, AND)                               \
     int64_t i = 0;                                                                     \
     gs_bmask k;                                                                        \
-    for (; i + 16 <= np; i += 16) {                                                    \
-        k = GS_BMASK(GS_AND(TESTA(GS_LOAD(p + i)), TESTB(GS_LOAD(p + i + d))));        \
+    for (; i + (W) <= np; i += (W)) {                                                  \
+        k = MASK(AND(TESTA(LOAD(p + i)), TESTB(LOAD(p + i + d))));                     \
         if (k) return i + GS_BMASK_FIRST(k);                                           \
     }                                                                                  \
     if (i == np) return -1;                                                            \
-    k = GS_BMASK_DROP(GS_BMASK(GS_AND(TESTA(GS_LOAD(p + np - 16)),                     \
-                                      TESTB(GS_LOAD(p + np - 16 + d)))),               \
-                      16 - (np - i));                                                  \
+    k = GS_BMASK_DROP(MASK(AND(TESTA(LOAD(p + np - (W))), TESTB(LOAD(p + np - (W) + d)))), \
+                      (W) - (np - i));                                                 \
     return k ? i + GS_BMASK_FIRST(k) : -1;
+
+#define GS_ANY_LOOP(TEST) GS_ANY_LOOP_W(TEST, 16, GS_LOAD, GS_BMASK)
+#define GS_PAIR_LOOP(TESTA, TESTB) GS_PAIR_LOOP_W(TESTA, TESTB, 16, GS_LOAD, GS_BMASK, GS_AND)
 
 #define GS_TEST_S(x) gs_bsm_test(&ms, ks, x)
 #define GS_TEST_A(x) gs_bsm_test(&ma, ka, x)
@@ -1553,7 +1714,8 @@ static int64_t gs_scan_any_blocks(const uint8_t *p, int64_t n, const gs_byteset 
 }
 
 #define GS_PAIR_CASE(ka, kb) \
-    case (ka) * 4 + (kb): return gs_scan_pair_k(p, np, a, d, b, ka, kb);
+    case (ka) * 4 + (kb): return GS_PAIR_K(p, np, a, d, b, ka, kb);
+#define GS_PAIR_K gs_scan_pair_k
 
 static int64_t gs_scan_pair_blocks(const uint8_t *p, int64_t np, const gs_byteset *a, int64_t d,
                                    const gs_byteset *b) {
@@ -1565,12 +1727,81 @@ static int64_t gs_scan_pair_blocks(const uint8_t *p, int64_t np, const gs_bytese
         default: return gs_scan_pair_k(p, np, a, d, b, 4, 4);
     }
 }
+#undef GS_PAIR_K
+
+#ifdef GS_SCAN_AVX2
+/* The 32-byte search, for n or np >= 32 on a CPU with AVX2. */
+#define GS_TEST32_S(x) gs_bsm32_test(&ms, ks, x)
+#define GS_TEST32_A(x) gs_bsm32_test(&ma, ka, x)
+#define GS_TEST32_B(x) gs_bsm32_test(&mb, kb, x)
+#define GS_TABLES32_S(x) gs_bsm32_tables(&ms, x)
+#define GS_TABLES32_A(x) gs_bsm32_tables(&ma, x)
+#define GS_TABLES32_B(x) gs_bsm32_tables(&mb, x)
+
+static GS_AVX2 GS_INLINE int64_t gs_scan_any_k32(const uint8_t *p, int64_t n, const gs_byteset *s,
+                                                 int ks) {
+    gs_bsm32 ms;
+    gs_bsm32_init(&ms, s, 0);
+    GS_ANY_LOOP_W(GS_TEST32_S, 32, GS_LOAD32, GS_BMASK32)
+}
+
+static GS_AVX2 int64_t gs_scan_any_tables32(const uint8_t *p, int64_t n, const gs_byteset *s) {
+    gs_bsm32 ms;
+    gs_bsm32_init(&ms, s, 1);
+    GS_ANY_LOOP_W(GS_TABLES32_S, 32, GS_LOAD32, GS_BMASK32)
+}
+
+static GS_AVX2 GS_INLINE int64_t gs_scan_pair_k32(const uint8_t *p, int64_t np, const gs_byteset *a,
+                                                  int64_t d, const gs_byteset *b, int ka, int kb) {
+    gs_bsm32 ma, mb;
+    gs_bsm32_init(&ma, a, 0);
+    gs_bsm32_init(&mb, b, 0);
+    GS_PAIR_LOOP_W(GS_TEST32_A, GS_TEST32_B, 32, GS_LOAD32, GS_BMASK32, GS_AND32)
+}
+
+static GS_AVX2 int64_t gs_scan_pair_tables32(const uint8_t *p, int64_t np, const gs_byteset *a,
+                                             int64_t d, const gs_byteset *b) {
+    gs_bsm32 ma, mb;
+    gs_bsm32_init(&ma, a, 1);
+    gs_bsm32_init(&mb, b, 1);
+    GS_PAIR_LOOP_W(GS_TABLES32_A, GS_TABLES32_B, 32, GS_LOAD32, GS_BMASK32, GS_AND32)
+}
+
+static GS_AVX2 int64_t gs_scan_any_blocks32(const uint8_t *p, int64_t n, const gs_byteset *s) {
+    switch (s->kind) {
+        case 1: return gs_scan_any_k32(p, n, s, 1);
+        case 2: return gs_scan_any_k32(p, n, s, 2);
+        case 3: return gs_scan_any_k32(p, n, s, 3);
+        default: return gs_scan_any_k32(p, n, s, 4);
+    }
+}
+
+#define GS_PAIR_K gs_scan_pair_k32
+static GS_AVX2 int64_t gs_scan_pair_blocks32(const uint8_t *p, int64_t np, const gs_byteset *a,
+                                             int64_t d, const gs_byteset *b) {
+    switch (a->kind * 4 + b->kind) {
+        GS_PAIR_CASE(1, 1) GS_PAIR_CASE(1, 2) GS_PAIR_CASE(1, 3) GS_PAIR_CASE(1, 4)
+        GS_PAIR_CASE(2, 1) GS_PAIR_CASE(2, 2) GS_PAIR_CASE(2, 3) GS_PAIR_CASE(2, 4)
+        GS_PAIR_CASE(3, 1) GS_PAIR_CASE(3, 2) GS_PAIR_CASE(3, 3) GS_PAIR_CASE(3, 4)
+        GS_PAIR_CASE(4, 1) GS_PAIR_CASE(4, 2) GS_PAIR_CASE(4, 3)
+        default: return gs_scan_pair_k32(p, np, a, d, b, 4, 4);
+    }
+}
+#undef GS_PAIR_K
+#endif
 #endif
 
 GS_API int64_t gs_scan_any(const uint8_t *p, int64_t n, const void *set) {
     const gs_byteset *s = (const gs_byteset *)set;
     if (n <= 0) return -1;
     if (s->kind == 0) return s->invert ? 0 : -1;
+#ifdef GS_SCAN_AVX2
+    if (n >= 32 && gs_cpu_avx2) {
+        int64_t r = s->kind != 5 ? gs_scan_any_blocks32(p, n, s) : gs_scan_any_tables32(p, n, s);
+        GS_AVX2_END();
+        return r;
+    }
+#endif
 #ifdef GS_SCAN_SSE2
     if (n >= 16 && s->kind != 5) return gs_scan_any_blocks(p, n, s);
     if (n >= 16 && gs_cpu_ssse3) return gs_scan_any_tables(p, n, s);
@@ -1588,6 +1819,14 @@ GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t 
     /* A set of every byte leaves a search for the other. */
     if (sa->kind == 0) return sa->invert ? gs_scan_any(p + d, np, sb) : -1;
     if (sb->kind == 0) return sb->invert ? gs_scan_any(p, np, sa) : -1;
+#ifdef GS_SCAN_AVX2
+    if (np >= 32 && gs_cpu_avx2) {
+        int64_t r = sa->kind != 5 && sb->kind != 5 ? gs_scan_pair_blocks32(p, np, sa, d, sb)
+                                                   : gs_scan_pair_tables32(p, np, sa, d, sb);
+        GS_AVX2_END();
+        return r;
+    }
+#endif
 #ifdef GS_SCAN_SSE2
     if (np >= 16 && sa->kind != 5 && sb->kind != 5) return gs_scan_pair_blocks(p, np, sa, d, sb);
     if (np >= 16 && gs_cpu_ssse3) return gs_scan_pair_tables(p, np, sa, d, sb);
@@ -1660,12 +1899,18 @@ GS_API void gs_raise_main_stack(void) {
 }
 
 GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
-                        uint64_t budget, int64_t mainregions, int64_t workerregions) {
+                        uint64_t budget, int64_t mainregions, int64_t workerregions,
+                        int abort_on_fail) {
     /* A host's goose_init of a second program (an image it reloaded, say)
        over the regions of the first, which share this runtime: starting
        would forget them rather than release them. */
     if (gs_regions)
         gs_panic("a program is already started in this process: call its goose_exit first");
+#ifdef GS_HOSTED_JIT
+    (void)abort_on_fail;   /* The process is the compiler's. */
+#else
+    gs_abort_on_fail = abort_on_fail;
+#endif
     gs_argc = argc;
     gs_argv = argv;
     /* A region's usable part is whole pages: the guard gap behind it has to
@@ -1690,6 +1935,8 @@ GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
         int64_t spare = total > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)total;
         spare -= mainregions;
         gs_thread_cap = spare > workerregions ? spare / workerregions : 1;
+    } else {
+        gs_thread_cap = INT64_MAX;
     }
     // Unbuffered stdout: output is never lost to an abort or a killed run,
     // and interleaves correctly with stderr diagnostics. Revisit if print
@@ -1720,6 +1967,7 @@ GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
 static void gs_rt_release(void) {
     gs_release_regions();
     gs_fault_uninstall();
+    gs_abort_on_fail = 0;
     gs_argc = 0;
     gs_argv = NULL;
 }

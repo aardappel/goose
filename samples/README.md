@@ -6,10 +6,10 @@
 > Builtin behavior and historical examples below remain relevant to existing
 > code; removal is planned separately, after the remaining migration gaps.
 
-If you have not written Goose before, read [`docs/tutorial.md`](../docs/tutorial.md)
-first: it introduces the language by example and says which of these to read
-when. [`docs/reference.md`](../docs/reference.md) then covers the whole
-language, topic by topic.
+If you have not written Goose before, start with
+[`docs/tutorial.md`](../docs/tutorial.md), which introduces the language by
+example and points to relevant samples along the way. See
+[`docs/reference.md`](../docs/reference.md) for full topic-by-topic coverage.
 
 These short, self-contained programs demonstrate common programming tasks
 using Goose's memory model: flat data, references into growing arrays,
@@ -24,10 +24,10 @@ process:
     goose build 01_tour.goose && ./01_tour
     goose 01_tour.goose
 
-You can also build the C that the compiler writes by hand: write it with
-`goose -o tour.c 01_tour.goose` and link it with the runtime that
-`goose --emit-runtime` writes, or use `--standalone` for a C file that holds
-the runtime itself. `goose build --dry-run` prints those commands.
+You can also compile the generated C yourself: emit it with
+`goose -o tour.c 01_tour.goose` and link it with the runtime from
+`goose --emit-runtime`, or pass `--standalone` to emit a single self-contained
+C file. `goose build --dry-run` prints those commands.
 
 `run_samples.py` compiles and runs them all and compares their output with
 `expected/`, both as executables and in-process where the in-process backend
@@ -105,6 +105,13 @@ run as part of the test suite.
 | Sample | What it shows |
 |---|---|
 | [33_linear_handles](33_linear_handles.goose) | A session table that holds its connections, each of which holds the run with its unread input. The handles are declared `linear`, so the checker holds every path to giving each slot and run back exactly once: `take` and `release` on the stdlib pools, a release block that must empty the element's linear fields, `take()` and `replace()` on fields, a `defer` that claims a scratch run across an early return. Each function's comment names the compile error that leaving out one of its lines would be. Nothing of it reaches the generated code: there are no destructors. |
+
+## Coroutines
+
+| Sample | What it shows |
+|---|---|
+| [34_coro_patrol](34_coro_patrol.goose) | Entity scripts: each guard of a small map runs a `coro fn` written as the straight-line story of what it does (walk the route, look around, chase an intruder, give up), and the game loop resumes every script once a tick. A script yields what it wants to do and is resumed with what its guard senses; `patrol` calls `walk_to`, `look_around` and `chase`, coroutines themselves, whose yields become its own. A frame is a value, so the loop keeps a copy of every script beside a copy of the world and replays from that checkpoint with another intruder. |
+| [35_coro_server](35_coro_server.goose) | A line server on coroutines: one frame per connection in a `slot_pool`, each a 4-byte `in conns.items` link, a tag and a few integers, and an event loop that resumes the frames whose waits are over. The handler reads as blocking code and suspends inside `read_line` and `write_all`, whose yields list the answers each wait takes (`as (Ready, Hangup, Timeout)`); the protocol is an ordinary function over the buffers. The standard library has no sockets yet, so the network is a stand-in in the sample: scripted clients whose bytes arrive a few a tick and who take replies a few bytes a tick, one that hangs up and one that goes silent and is timed out. |
 
 ## The GPU
 

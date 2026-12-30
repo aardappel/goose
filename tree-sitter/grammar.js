@@ -214,7 +214,12 @@ module.exports = grammar({
       ';',
     ),
 
-    type_parameters: $ => seq('<', commaSep1($.type_parameter), '>'),
+    type_parameters: $ => seq('<', commaSep1(choice($.type_parameter, $.integer_parameter)), '>'),
+
+    integer_parameter: $ => seq(
+      field('type', alias('i64', $.primitive_type)),
+      field('name', $.identifier),
+    ),
 
     type_parameter: $ => seq(
       field('name', $.identifier),
@@ -227,9 +232,25 @@ module.exports = grammar({
       field('name', $._qualified_name),
       optional(field('type_parameters', $.type_parameters)),
       field('parameters', $.parameters),
-      optional(seq('->', field('result', sep1($._type, ',')))),
+      optional(seq('->', sep1($._result, ','))),
+      // A coroutine's: what it yields, and what a resume passes it.
+      optional(seq('yield', field('yields', $._type))),
+      optional(seq('resume', field('resumes', $._type))),
+      // What every call must establish, and what every return of it does. The
+      // compiler wants at most one of each, in this order: one rule for both
+      // keeps their expressions in the same parser states.
+      repeat(choice(
+        seq('requires', field('requires', $._expression)),
+        seq('ensures', field('ensures', $._expression)),
+      )),
       // An extern's C symbol goes where its body would.
       choice(field('body', $.block), seq(optional($._symbol), ';')),
+    ),
+
+    // A result, by a name an `ensures` clause can use or without one.
+    _result: $ => seq(
+      optional(seq(field('result_name', $.identifier), ':')),
+      field('result', $._type),
     ),
 
     // `extern "lib" { ... }`: functions bound from a shared library, each
@@ -243,11 +264,12 @@ module.exports = grammar({
     ),
 
     extern_member: $ => seq(
+      optional('pure'),
       'fn',
       field('name', $._qualified_name),
       optional(field('type_parameters', $.type_parameters)),
       field('parameters', $.parameters),
-      optional(seq('->', field('result', sep1($._type, ',')))),
+      optional(seq('->', sep1($._result, ','))),
       optional($._symbol),
       ';',
     ),
@@ -260,10 +282,13 @@ module.exports = grammar({
     function_modifier: $ => choice(
       'trusted',
       'checkfree',
+      'abortfree',
       'simd',
       'inline',
       'recursive',
+      'coro',
       seq('deprecated', optional($.string_literal)),
+      'pure',
       seq('export', optional($.string_literal)),
       seq('extern', optional($.string_literal)),
     ),
@@ -273,14 +298,17 @@ module.exports = grammar({
     parameter: $ => seq(
       optional('var'),
       field('name', $.identifier),
-      optional(seq(':', field('type', $._type))),
+      // `distinct` before the type: no other parameter of a call views
+      // the same storage.
+      optional(seq(':', optional('distinct'), field('type', $._type))),
       optional(seq('=', field('default', $._expression))),
     ),
 
     // Globals and locals; `.=` binds a reference.
     variable_declaration: $ => seq(
       optional(seq('reusable', optional(seq('[', ']')))),
-      choice('let', 'var', 'const'),
+      // `reduce` is a name elsewhere, so it is the identifier before `var`.
+      choice('let', seq(optional(alias($.identifier, 'reduce')), 'var'), 'const'),
       // `assert` is a keyword after `const` (const_assert_statement), and
       // still a name a declaration there can give.
       sep1(field('name', choice($._qualified_name, alias('assert', $.identifier))), ','),
@@ -382,11 +410,11 @@ module.exports = grammar({
       field('variant', $.identifier),
     )),
 
-    // `u32 in nodes` / `u32 upto nodes`: takes no postfix.
+    // `u32 in nodes` / `u32 in? nodes` / `u32 upto nodes`: takes no postfix.
     index_type: $ => seq(
       optional('const'),
       alias(choice(...UNSIGNED_TYPES), $.primitive_type),
-      choice('in', 'upto'),
+      choice(seq('in', optional('?')), 'upto'),
       field('domain', $.storage_name),
     ),
 
@@ -561,6 +589,7 @@ module.exports = grammar({
       $.return_expression,
       $.break_expression,
       $.continue_expression,
+      $.yield_expression,
     ),
 
     // What an operand may be: no control construct without parentheses.
@@ -611,8 +640,10 @@ module.exports = grammar({
     cast_expression: $ => prec(PREC.POSTFIX, seq(
       field('value', $._postfix_expression),
       'as',
-      optional('!'),
-      field('type', $._type),
+      choice(
+        seq(optional('!'), field('type', $._type)),
+        field('answers', $.yield_answers),
+      ),
     )),
 
     call_expression: $ => prec(PREC.POSTFIX, seq(
@@ -812,6 +843,9 @@ module.exports = grammar({
     loop_expression: $ => seq('loop', field('body', $.block)),
 
     for_expression: $ => seq(
+      // `par` is a name elsewhere, so it is the identifier before `simd` or `for`.
+      optional(alias($.identifier, 'par')),
+      optional('simd'),
       'for',
       optional('&'),
       field('name', $.identifier),
@@ -845,6 +879,20 @@ module.exports = grammar({
     )),
 
     break_expression: $ => prec.right(seq('break', optional($._expression))),
+
+    // `yield w as (A, B)` suspends a coroutine. The `as` after its value
+    // names the variants it takes as its answer, which the compiler reads
+    // as the yield's and this grammar as a cast of the value: one name
+    // is a type to it, and a list is `yield_answers`.
+    yield_expression: $ => prec.right(seq(
+      'yield',
+      optional(choice(
+        field('value', $._expression),
+        seq('as', field('answers', choice($.identifier, $.yield_answers))),
+      )),
+    )),
+
+    yield_answers: $ => seq('(', $.identifier, ',', commaSep($.identifier), ')'),
 
     continue_expression: _ => 'continue',
 

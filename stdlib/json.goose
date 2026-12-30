@@ -269,6 +269,75 @@ fn put8(out: u8[:], at: i64, v: u64) {
     for j in 8 { o[j] = (w >> (8 * j)) as! u8; }
 }
 
+// --- streaming writer -----------------------------------------------------------
+
+// Where a Writer is: before a container's first item, after an item, or
+// where a value goes with nothing before it (the root, and after a key).
+enum json_detail::At { First, Next, Value }
+
+// A streaming JSON writer that appends compact or indented RFC 8259 JSON into
+// `out`. Set `indent > 0` for pretty-printed output matching `format_node`.
+struct Writer {
+    out:      u8[>..]&,
+    indent:   i64             = 0,
+    depth:    i64             = 0,
+    inobject: bool            = false,
+    at:       json_detail::At = json_detail::At.Value,
+}
+
+fn json_detail::newline(w: json::Writer&) {
+    if w.indent > 0 {
+        w.out.push('\n');
+        for _ in w.depth * w.indent { w.out.push(' '); }
+    }
+}
+
+fn json_detail::begin_item(w: json::Writer&) {
+    if w.at == At.Next { w.out.push(','); }
+    newline(w);
+}
+
+fn json_detail::begin_value(w: json::Writer&) {
+    if w.at != At.Value {
+        assert(w.depth > 0 && !w.inobject); // A second root, or a member without a key.
+        begin_item(w);
+    }
+    w.at = At.Next;
+}
+
+fn json_detail::write_container<F>(w: json::Writer&, object: bool) {
+    begin_value(w);
+    let outer = w.inobject;
+    w.inobject = object;
+    w.out.push(if object { '{' } else { '[' });
+    w.depth++;
+    w.at = At.First;
+    F();
+    assert(w.at != At.Value); // A key without a value.
+    w.depth--;
+    if w.at == At.Next { newline(w); }
+    w.out.push(if object { '}' } else { ']' });
+    w.inobject = outer;
+    w.at = At.Next;
+}
+
+fn write_key(w: Writer&, key: const u8[:]) {
+    assert(w.inobject && w.at != json_detail::At.Value);
+    json_detail::begin_item(w);
+    format_key(w.out, key);
+    if w.indent > 0 { w.out.push(' '); }
+    w.at = json_detail::At.Value;
+}
+
+fn write_object<F>(w: Writer&) { json_detail::write_container(w, true, F); }
+fn write_array<F>(w: Writer&) { json_detail::write_container(w, false, F); }
+
+fn write_null(w: Writer&) { json_detail::begin_value(w); w.out.append("null"); }
+fn write_bool(w: Writer&, b: bool) { json_detail::begin_value(w); format_bool(w.out, b); }
+fn write_int(w: Writer&, v: i64) { json_detail::begin_value(w); format_int(w.out, v); }
+fn write_number(w: Writer&, v: f64) { json_detail::begin_value(w); format_number(w.out, v); }
+fn write_string(w: Writer&, s: const u8[:]) { json_detail::begin_value(w); format_string(w.out, s); }
+
 // --- scanning -------------------------------------------------------------------
 
 // JSON's white space, all of it at or below ' ', so that the first compare
@@ -276,7 +345,7 @@ fn put8(out: u8[:], at: i64, v: u64) {
 fn is_space(c: u8) -> bool { c <= ' ' && (c == ' ' || c == '\n' || c == '\r' || c == '\t') }
 
 // The first position at or after pos that is not white space.
-fn skip_space(text: u8[:], pos: i64) -> i64 {
+fn skip_space(text: u8[:], pos: i64) -> next: i64 ensures next >= pos {
     var p = pos;
     while p < text.len && is_space(text[p]) { p++; }
     return p;
@@ -286,7 +355,7 @@ fn skip_space(text: u8[:], pos: i64) -> i64 {
 // the position of its closing quote, and whether it holds an escape. -1 if
 // it is unterminated or holds a raw control character. Escapes are passed
 // over unchecked: decode_string or valid_escapes checks them.
-fn scan_string(text: u8[:], at: i64) -> i64, bool {
+fn scan_string(text: u8[:], at: i64) -> end: i64, escaped: bool ensures -1 <= end && end < text.len {
     guard at >= 0 else { return -1, false; }
     var pos = at;
     var escaped = false;
@@ -466,7 +535,7 @@ let MAX_I64: u64 = 9223372036854775807;
 
 // The exponent that follows the 'e' at text[at - 1], and where it ends;
 // end == at when it has no digits.
-fn scan_exponent(text: u8[:], at: i64) -> i64, i64 {
+fn scan_exponent(text: u8[:], at: i64) -> e: i64, end: i64 ensures end >= at {
     var pos = at;
     var neg = false;
     if pos < text.len && (text[pos] == '-' || text[pos] == '+') {
@@ -502,6 +571,89 @@ enum Value {
     Str { s: const u8[:] },
     Arr { count: i64 },
     Obj { count: i64 },
+}
+
+// Append one parsed value. The root may itself be an object member or
+// array element: only follow a sibling while inside an open container.
+fn format_node(out: u8[>..]&, n: Node&, indent: i64 = 0) {
+    if indent < 0 { abort("json: negative indentation"); }
+    var parents: Node&[>..<] = [];
+    var cur .= n;
+
+    fn newline() {
+        if indent > 0 {
+            out.push('\n');
+            for i in parents.len {
+                for j in indent { out.push(' '); }
+            }
+        }
+    }
+
+    // decode_string keeps lone UTF-16 surrogates as three bytes. Put
+    // them back into escape form rather than writing ill-formed UTF-8.
+    fn string(s: const u8[:]) {
+        out.push('"');
+        var start = 0;
+        for c, i in s {
+            if c != 0xed || s.len - i < 3 { continue; }
+            let b = s[i + 1];
+            let d = s[i + 2];
+            if b < 0xa0 || b > 0xbf || d < 0x80 || d > 0xbf { continue; }
+            format_escaped(out, s[start..i]);
+            out.append("\\u");
+            format_uint(out, 0xd000 | ((b & 63) as u64 << 6) | (d & 63), 16);
+            start = i + 3;
+        }
+        format_escaped(out, s[start..]);
+        out.push('"');
+    }
+
+    loop {
+        if parents.len > 0 {
+            newline();
+            match parents[parents.len - 1].val {
+                Obj => {
+                    string(cur.key);
+                    out.push(':');
+                    if indent > 0 { out.push(' '); }
+                },
+                _ => {},
+            }
+        }
+        match cur.val {
+            Null => { out.append("null"); },
+            Bool b => { format_bool(out, b.v); },
+            Int i => { format_int(out, i.v); },
+            Num x => { format_number(out, x.v); },
+            Str s => { string(s.s); },
+            Arr => { out.push('['); },
+            Obj => { out.push('{'); },
+        }
+        let child = cur.first;
+        if child {
+            parents.push(cur);
+            cur .= child;
+            continue;
+        }
+        // A leaf (or an empty container) finishes its ancestors up to
+        // the next sibling, or the end of the chosen subtree.
+        loop {
+            match cur.val {
+                Arr => { out.push(']'); },
+                Obj => { out.push('}'); },
+                _ => {},
+            }
+            if parents.len == 0 { return; }
+            let next = cur.next;
+            if next {
+                out.push(',');
+                cur .= next;
+                break;
+            }
+            cur .= parents.pop();
+            newline();
+        }
+    }
 }
 
 // A container the parser is inside of: its node, its last child so far and

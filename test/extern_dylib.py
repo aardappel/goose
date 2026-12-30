@@ -1,5 +1,5 @@
 """Extern blocks bound from a shared library at run time (spec §7.10,
-docs/design/dynamic_externs.md): a library built here is found by the
+docs/implementation.md §6.6): a library built here is found by the
 derived spelling of its name, relative to the program's resource directory
 or on the loader's search path, and called through every parameter shape
 an extern takes, under the JIT and in a built program alike. A library or
@@ -46,7 +46,7 @@ DLT void dlt_greet(gs_rref out, sl_u8 name) {
     gs_bld_append(out, "hello, ", 7);
     gs_bld_append(out, name.data, name.len);
 }
-/* A handle: an object the library owns, crossing as a u64 (design §6). */
+/* A handle: an object the library owns, crossing as a u64. */
 DLT uint64_t dlt_new(int32_t v) { int32_t *p = malloc(sizeof *p); *p = v; return (uint64_t)(uintptr_t)p; }
 DLT int32_t dlt_get(uint64_t h) { return *(int32_t *)(uintptr_t)h; }
 DLT void dlt_free(uint64_t h) { free((void *)(uintptr_t)h); }
@@ -61,7 +61,7 @@ BLOCK = '''
 import ffi;
 struct Point { x: i32, y: i32 }
 extern "%s" {
-    fn add(a: i32, b: i32) -> i32 = "dlt_add";
+    fn arithmetic::add(a: i32, b: i32) -> i32 = "dlt_add";
     fn scale(x: f64, f: f32) -> f64 = "dlt_scale";
     fn swap(p: Point) -> Point = "dlt_swap";
     fn bump(p: Point&) = "dlt_bump";
@@ -78,7 +78,7 @@ extern "%s" {
 
 MAIN = '''
 fn main() {
-    print(add(40, 2));
+    print(arithmetic::add(40, 2));
     print(scale(1.5, 2.0));
     let p = swap(Point { 1, 2 });
     print(p.x, " ", p.y);
@@ -267,17 +267,44 @@ def check_extern_dylib(exe, cc, base, *, jit, runtime, extra=()):
             raise RuntimeError(f"{name}.goose: expected the error {message!r}, got exit {code}:"
                                f"\n{out}{err}")
     # A package's mapping may be for a module of it the program does not
-    # import: the package's blocks are those of all its files.
+    # import: the package's blocks are those of all its files. Checking
+    # its entry directly must also accept that mapping (#527).
     optional = base / "pkgs" / "optional"
-    optional.mkdir(parents=True, exist_ok=True)
+    (optional / "sys").mkdir(parents=True, exist_ok=True)
     tc.write_text(optional / "optional.goose", 'namespace optional;\nfn pure() -> i32 { 42 }\n')
-    tc.write_text(optional / "extra.goose",
+    tc.write_text(optional / "sys" / "extra.goose",
                   'namespace optional;\nextern "extra" { fn foreign() -> i32; }\n')
-    tc.write_text(optional / "optional.build", 'dylibs = ["extra=lib/dltest"];\n')
+    sidecar = optional / "optional.build"
+    valid = 'dylibs = ["extra=lib/dltest"];\nexclude = ["excluded"];\n'
+    tc.write_text(sidecar, valid)
     unimported = base / "pkgunimported.goose"
     tc.write_text(unimported, 'import optional from "./pkgs/optional";\n'
                               'fn main() { print(optional::pure()); }\n')
     expect_output(unimported, lines=["42"])
+    entries = [(optional / "optional.goose", base),
+               (Path("pkgs") / "optional" / "optional.goose", base),
+               (Path("optional.goose"), optional)]
+    for source, cwd in entries:
+        code, out, err = run([exe, "check", source], cwd=cwd)
+        if code:
+            raise RuntimeError(f"checking package entry {source}:\n{out}{err}")
+    # An excluded directory and a separate package's directory do not
+    # belong to this package. Neither can make a bad mapping valid.
+    for dirname in ("excluded", "example"):
+        folder = optional / dirname
+        folder.mkdir(exist_ok=True)
+        tc.write_text(folder / "module.goose",
+                      f'extern "{dirname}_only" {{ fn foreign() -> i32; }}\n')
+    tc.write_text(optional / "example" / "example.build", "")
+    for name in ("missing", "excluded_only", "example_only"):
+        tc.write_text(sidecar, f'dylibs = ["extra=lib/dltest", "{name}=lib/dltest"];\n'
+                               'exclude = ["excluded"];\n')
+        for source, cwd in entries:
+            code, out, err = run([exe, "check", source], cwd=cwd)
+            message = f"optional.build: dylibs maps {name}, which no extern block in the program names"
+            if code == 0 or message not in err:
+                raise RuntimeError(f"{source}: expected {message!r}, got exit {code}:\n{out}{err}")
+    tc.write_text(sidecar, valid)
     # A package with a native part may declare both kinds: a program calling
     # its static extern builds and loads the part, one calling only its
     # dynamic extern does not need it, with no toolchain at all.

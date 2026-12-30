@@ -111,6 +111,45 @@ jobs:
             echo "the release fetched packages it has compiled in:"; ls -R build/goose-home/pkg | head -20; exit 1
           fi
 
+      # Opt-in PyPI wheel packaging: builds on manual runs and on tags when
+      # repository variable PUBLISH_PYPI=true is set.
+      - name: Build wheel
+        if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true')
+        shell: bash
+        run: |
+          python -m pip install wheel packaging
+          python scripts/package_wheel.py --platform "${{ matrix.platform }}" --release "dist/$RELEASE_NAME" --version "$GOOSE_VERSION" --out dist/wheels
+
+      - name: Validate Linux wheel with auditwheel
+        if: (github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true')) && runner.os == 'Linux'
+        shell: bash
+        run: |
+          python -m pip install auditwheel
+          out=$(auditwheel show dist/wheels/*.whl)
+          echo "$out"
+          python -c '
+          import re, sys
+          text = " ".join(sys.argv[1].split())
+          m = re.search(r"consistent with the following platform tag:\s*\"([^\"]+)\"", text)
+          expected = "manylinux_2_35_x86_64"
+          if not m or m.group(1) != expected:
+              raise SystemExit(f"auditwheel tag mismatch: expected {expected!r}, got {m.group(1) if m else None!r}")
+          ' "$out"
+
+      - name: Test installed wheel
+        if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true')
+        shell: bash
+        run: |
+          python scripts/test_package_wheel.py --wheel dist/wheels/*.whl
+
+      - name: Upload wheel
+        if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true')
+        uses: actions/upload-artifact@v4
+        with:
+          name: goose-wheel-${{ matrix.platform }}
+          path: dist/wheels/*.whl
+          if-no-files-found: error
+
       - name: Archive
         shell: bash
         working-directory: dist
@@ -126,6 +165,28 @@ jobs:
           name: ${{ env.RELEASE_NAME }}
           path: dist/${{ env.RELEASE_NAME }}.*
           if-no-files-found: error
+
+  publish-wheel:
+    name: Publish wheels to PyPI
+    # Opt in with repository variable PUBLISH_PYPI=true. PyPI must also have
+    # a trusted publisher for this repository/workflow before a tag can upload.
+    if: github.ref_type == 'tag' && vars.PUBLISH_PYPI == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    environment:
+      name: pypi
+      url: https://pypi.org/project/goose-lang/
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: goose-wheel-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
 
   release:
     name: Publish

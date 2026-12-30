@@ -43,7 +43,8 @@ inline FnSpec *CodeGen::FmtSpecFor(Call *c, TypeExpr *t) {
 // The scalar, bool, u8-array cases EmitFormatInto/EmitStr handle directly.
 inline bool CodeGen::SimpleText(Call *c, TypeExpr *t) {
     if (FmtSpecFor(c, t)) return false;
-    if (t->kind == TY_INT || t->kind == TY_FLT || t->kind == TY_BOOL) return true;
+    if (t->kind == TY_INT) return !IsIndexOpt(t);   // Its text may be `null`.
+    if (t->kind == TY_FLT || t->kind == TY_BOOL) return true;
     if (t->kind == TY_ARRAY) return IsU8(t->arr->sub);
     if (t->kind == TY_SLICE) return IsU8(t->sub);
     return false;
@@ -96,10 +97,26 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
         case TY_INT: {
             auto vt = t->intstorage == IS_VARINT ? ast.inttypes[IS_I64] : t;
             auto x = LoadLoc(lv, vt, ln);
+            auto opt = IsIndexOpt(t);
+            if (opt) {
+                auto v = T();
+                L(CT(t), " ", v, " = ", x, ";");
+                x = v;
+                L("if (", x, " == ", IndexNullX(t), ") {");
+                ind++;
+                RenderLit(out, "null");
+                ind--;
+                L("} else {");
+                ind++;
+            }
             if (vt->intstorage == IS_U64)
                 RenderN(out, cat("gs_fmt_u64(", Top(out.stk), ", ", x, ")"));
             else
                 RenderN(out, cat("gs_fmt_i64(", Top(out.stk), ", (int64_t)(", x, "))"));
+            if (opt) {
+                ind--;
+                L("}");
+            }
             return;
         }
         case TY_FLT: {
@@ -116,6 +133,14 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
         case TY_REF: {
             if (lv.t->kind != TY_REF) Fail(ln, "internal: reference render of a value");
             auto x = LoadLoc(lv, lv.t, ln);
+            // Which array the reference leads to is not known here: it may be
+            // one whose count this body keeps in a local (LenSlot), so the
+            // counts are brought up to date in memory, where it is read.
+            auto sync = [&] {
+                if (!IsResz(t->ref->sub) && !IsRoot(t->ref->sub)) return;
+                MarkFlush();
+                MarkReload();
+            };
             if (t->ref->optional) {
                 auto isnull = IsResz(t->ref->sub) ? cat("(", x, ").hdr == 0")
                                                         : cat("(", x, ") == NULL");
@@ -125,6 +150,7 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
                 ind--;
                 L("} else {");
                 ind++;
+                sync();
                 Loc pl = lv;
                 DerefLoc(pl);
                 RenderLoc(out, pl, t->ref->sub, nested, c, ln);
@@ -132,6 +158,7 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
                 L("}");
                 return;
             }
+            sync();
             DerefLoc(lv);
             RenderLoc(out, lv, t->ref->sub, nested, c, ln);
             return;
@@ -201,7 +228,8 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
             RenderLit(out, cat(name, " { "));
             auto first = true;
             for (auto i = 0; i < (int)si->st->fields.size(); i++) {
-                if (si->st->fields[i].ispad) continue;
+                // A frame shows its parameters, not where its body stands.
+                if (si->st->fields[i].ispad || si->st->fields[i].hidden) continue;
                 if (!first) RenderLit(out, ", ");
                 first = false;
                 RenderLoc(out, FieldLocAt(lv, i), si->ftypes[i], true, c, ln);
@@ -392,7 +420,7 @@ inline string CodeGen::RenderFn(TypeExpr *t, Line ln) {
     auto name = Unique(cat("gs_render_", m));
     renderfns[m] = name;
     auto vt = IsResz(t) ? string("gs_rref") : IsBytesT(t) ? string("uint8_t *") : cat(CT(t), " *");
-    auto sig = cat("static void ", name, "(gs_rref gs_out, ", vt, " gs_v)");
+    auto sig = cat(FnLinkage(), "void ", name, "(gs_rref gs_out, ", vt, " gs_v)");
     Append(protos, sig, ";\n");
     renderqueue.push_back({ t, ln, sig });
     return name;

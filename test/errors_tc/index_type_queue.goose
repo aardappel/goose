@@ -1,5 +1,5 @@
 // error: cannot pass between threads: it holds an index type
-// Each thread program's copy of the array grows on its own. (docs/design/index_types.md)
+// Each thread program's copy of the array grows on its own. (spec §3.11)
 var nodes: i32[>..] = [];
 type NodeId = u32 in nodes;
 fn main() {

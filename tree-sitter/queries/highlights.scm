@@ -39,6 +39,7 @@
 (type_alias_declaration name: (identifier) @type)
 (type_alias_declaration name: (scoped_identifier name: (identifier) @type))
 (type_parameter name: (identifier) @type)
+(integer_parameter name: (identifier) @constant)
 (named_type name: (identifier) @type)
 (named_type name: (scoped_identifier name: (identifier) @type))
 (struct_literal name: (identifier) @type)
@@ -68,6 +69,11 @@
 (function_modifier) @keyword.modifier
 "root" @keyword.modifier
 (extern_block "extern" @keyword.modifier)
+(extern_member "pure" @keyword.modifier)
+(parameter "distinct" @keyword.modifier)
+(function_declaration "requires" @keyword.modifier)
+(function_declaration "ensures" @keyword.modifier)
+(for_expression "simd" @keyword.modifier)
 
 ; The queries of a const if condition, keywords there only.
 (const_query name: (identifier) @keyword)
@@ -84,6 +90,7 @@
   "var"
   "const"
   "linear"
+  "reduce"
   "pad"
   "reusable"
   "namespace"
@@ -105,6 +112,12 @@
 
 "return" @keyword.return
 
+; A coroutine's header clauses, and its suspension.
+[
+  "yield"
+  "resume"
+] @keyword.coroutine
+
 [
   "if"
   "else"
@@ -114,6 +127,7 @@
 
 [
   "while"
+  "par"
   "for"
   "loop"
   "break"
