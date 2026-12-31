@@ -18,13 +18,14 @@
   - [5.1 In `vec` and `math`](#51-in-vec-and-math)
   - [5.2 A literal beside an `f32`](#52-a-literal-beside-an-f32)
   - [5.3 Left as it is](#53-left-as-it-is)
-- [6. A Goose function as a shader: what compiling one needs](#6-a-goose-function-as-a-shader-what-compiling-one-needs)
+- [6. `gpu fn`: a Goose function as a shader](#6-gpu-fn-a-goose-function-as-a-shader)
   - [6.1 What the code may hold](#61-what-the-code-may-hold)
   - [6.2 Numbers](#62-numbers)
   - [6.3 Layout and lengths](#63-layout-and-lengths)
   - [6.4 Aborts](#64-aborts)
   - [6.5 Floats](#65-floats)
   - [6.6 The emitter](#66-the-emitter)
+  - [6.7 `gpu` beside `simd` and the other words](#67-gpu-beside-simd-and-the-other-words)
 - [7. Computation: kernel functions](#7-computation-kernel-functions)
   - [7.1 A kernel as a function](#71-a-kernel-as-a-function)
   - [7.2 For and against](#72-for-and-against)
@@ -66,9 +67,10 @@ In short:
   twice. `vec` and `math` gain what shader code needs, which code for the CPU
   gains from as well.
 * **Then, functions.** `embed_shader` takes a Goose function where it takes
-  GLSL. A compute kernel is the body of a marked loop with a name, and a
-  vertex or fragment stage is a pure function. `gfx` runs both as it runs
-  GLSL.
+  GLSL. Such a function is declared `gpu fn`: it computes in 32 bits and with
+  the device's floats, by rules that the word stands for. A compute kernel is
+  the body of a marked loop with a name, and a vertex or fragment stage is a
+  pure function. `gfx` runs both as it runs GLSL.
 * **No `gpu for`.** Starting a kernel is cheap, and moving its data is not.
   On the machine measured, `par simd for` wins whenever the data has to come
   back, unless an iteration does thousands of operations per byte it moves.
@@ -291,18 +293,24 @@ of the GLSL in today's programs it replaces. What is chosen:
    ([section 5](#5-what-shader-code-needs-from-the-library-and-the-language)).
    Functions as shaders come after both, compute first
    ([section 10](#10-implementation-plan)).
+5. **Code for the GPU is marked.** A function compiled as a shader is a
+   `gpu fn` ([section 6](#6-gpu-fn-a-goose-function-as-a-shader)). It has to
+   compute with what a GPU is fast at, 32-bit numbers and the device's own
+   floats, so it goes by rules that the rest of the program does not have.
+   The word says so where the function is declared.
 
 The two ways to write a shader then differ like this:
 
-| | GLSL with declarations from types | A Goose function |
+| | GLSL with declarations from types | A `gpu fn` |
 |---|---|---|
 | Data moves | when the program says | when the program says |
 | Structs are declared | once, in Goose | once, in Goose |
 | Two invocations that write one element | a race that nothing reports | cannot be written: a kernel names only its own element |
 | An index out of range | what the backend does with it ([6.4](#64-aborts)) | proven in range, or the function does not compile |
-| Numbers | GLSL's, 32 bits wide | Goose's rules, written out; doubles, and 64-bit integers not proven to fit 32 bits, are refused |
+| Numbers | GLSL's, 32 bits wide | 32 bits wide as well: a 64-bit integer is proven to fit or is an error, and doubles are refused |
+| Floats | the device's | the device's: the same function called on the CPU differs slightly |
 | Atomics, memory shared by a group, barriers | yes | no, until they exist as functions only a shader may call |
-| Runs on the CPU, under a debugger | no | yes: it is a function |
+| Runs on the CPU, under a debugger | no | yes: it is still a function |
 | Shares code with the program | no | functions, constants, generics |
 | Shader code that exists | pasted in | rewritten by hand |
 | Can be wrong in | cute_spirv | cute_spirv, and the printer |
@@ -500,11 +508,52 @@ has to show that only errors changed.
 * **Products.** `*` on two vectors is by element, which is right for them. A
   matrix times a vector is `gfx`'s `mul(m, v)`, and stays a function.
 
-## 6. A Goose function as a shader: what compiling one needs
+## 6. `gpu fn`: a Goose function as a shader
 
 This section and the two after it are about the second way to write a
 shader. Whatever the stage, it comes down to one thing: a Goose function,
-with everything it calls inlined into it, printed as GLSL.
+with everything it calls inlined into it, printed as GLSL. Such a function is
+declared `gpu fn`:
+
+```goose
+gpu fn advance(p: Particle&, sim: Sim) { ... }
+```
+
+A GPU is fast at 32-bit numbers, and its floats are not the CPU's. Bridging
+that is the cost of this path, and it is paid in rules: a `gpu fn` goes by
+rules that the rest of the program does not have, and the word marks where
+they apply. They are checked where the function is declared, in every build,
+whether or not a shader is made from it.
+
+1. **What it holds** is what the body of a marked loop may hold: no growth,
+   no recursion, and no effect outside what it is handed
+   ([6.1](#61-what-the-code-may-hold)).
+2. **It computes in 32 bits.** There are no doubles. A 64-bit integer, which
+   every length, index and untyped literal is, is proven to fit 32 bits, or
+   it is an error that names the value ([6.2](#62-numbers)).
+3. **Nothing in it can abort.** Every check is proven away, as in an
+   `abortfree fn` ([6.4](#64-aborts)).
+4. **Its floats are the device's.** Run as a shader it rounds as the GPU
+   does. So the same function called on the CPU gives slightly different
+   results, and so do two GPUs. The specification says this, and it is
+   accepted ([6.5](#65-floats)). Integers are equal everywhere.
+
+**What a proof may rely on.** A `checkfree fn` may rely on what its callers
+establish. A `gpu fn` may not. The caller of a shader is a dispatch, which
+establishes only what the interface says: that the invocation's index is
+below the length of the buffers it owns. So the proofs of rules 2 and 3 rest
+on the function's own text and its parameters' types. A kernel that reads
+`pos[i]` in a buffer it does not own says what happens where `pos` is
+shorter ([7.1](#71-a-kernel-as-a-function)).
+
+`embed_shader` takes a function only if it is a `gpu fn`. Called from
+ordinary code, a `gpu fn` runs on the CPU as any function does. What it calls
+is held to the same rules without being declared `gpu`, judged where it runs
+inside one, as `checkfree` judges what it calls
+([spec §7.14](../goose_spec.md#714-checkfree-fn-no-bounds-check-left)). So
+`vec` and `math` carry no marks, and a generic function is judged in the
+specialization that is called: `dot` of two `float3` passes, and `dot` of two
+`double3` is refused.
 
 ### 6.1 What the code may hold
 
@@ -537,6 +586,9 @@ in the compiler, or a second name on the declaration, beside the C one. The
 second lets a package add its own, as `gfx` would for sampling a texture.
 
 ### 6.2 Numbers
+
+A `gpu fn` computes with the numbers a GPU is fast at, which are 32 bits
+wide.
 
 * **64-bit integers.** A length, an index and an untyped literal are `i64`.
   cute_spirv has no 64-bit integer, nor has HLSL below Shader Model 6 or WGSL
@@ -681,11 +733,12 @@ depends on how the shader is spelled.
 
 Two things follow.
 
-* A function compiled for the GPU gives the device's floats, not the plain
-  loop's. So embedding one is not a permission in the sense `par` and `simd`
-  are ([child_threads.md](child_threads.md#11-constraints-on-later-work)): it
-  changes results, between the GPU and the CPU and between two GPUs, and the
-  specification has to say so.
+* A `gpu fn` run as a shader gives the device's floats, not the CPU's. The
+  same function called on the CPU differs slightly, and so do two GPUs. That
+  is accepted, the specification says it, and it is one reason such a
+  function is marked. `par` and `simd` are permissions because they change no
+  result ([child_threads.md](child_threads.md#11-constraints-on-later-work)),
+  and `gpu` is not one.
 * Integer code is exact everywhere. A test of the emitter can demand equal
   bits for integers and has to allow a tolerance for floats.
 
@@ -728,24 +781,49 @@ generated inputs and compared, as `test/spmd_fuzz.py` compares lanes with the
 scalar loop. Linux CI has a Vulkan device without a GPU for this, Mesa's
 lavapipe ([testing.md](../testing.md)).
 
+### 6.7 `gpu` beside `simd` and the other words
+
+`gpu` is a word before `fn`, where `checkfree` and `abortfree` are, and like
+them a keyword only there. It combines with the words that say how a function
+is compiled for the CPU, and takes nothing from them.
+
+* **`gpu simd fn`** is a `gpu fn` with the versions of a `simd fn`
+  ([spec §7.12](../goose_spec.md#712-simd-fn-versions-per-instruction-set)):
+  called on the CPU, it runs the widest version the machine has. To the
+  shader `simd` means nothing. It suits a kernel that holds a loop of its
+  own, such as the one over every body in
+  [7.1](#71-a-kernel-as-a-function).
+* **A `gpu fn` in a `simd for`.** A kernel that does a little work for each
+  element gets its lanes on the CPU from the loop around it:
+  `par simd for &p in ps { advance(p, sim); }` inlines the call and compiles
+  it to lanes. A `simd fn` cannot be called there today, since its call picks
+  a version at run time and the body of a `simd for` is inlined whole. So a
+  kernel is either marked `simd` or called from a `simd for`
+  ([section 11](#11-open-questions)).
+* **`gpu inline fn`** is allowed. `checkfree` and `abortfree` are implied by
+  `gpu`.
+* **`recursive`, `coro` and `thread_fn`** are errors with `gpu`, since none
+  has a form in a shader. So is `extern` at first.
+
 ## 7. Computation: kernel functions
 
 ### 7.1 A kernel as a function
 
-A kernel is a function that is called once for each element, and
+A kernel is a `gpu fn` that is called once for each element, and
 `embed_shader` takes it where it takes GLSL. A sketch:
 
 ```goose
 struct Sim { dt: f32, ground: f32, wind: float2 }
 
 // One call per particle. `p` is the invocation's own.
-fn advance(p: Particle&, sim: Sim) {
+gpu fn advance(p: Particle&, sim: Sim) {
     p.v.y -= 9.8 * sim.dt;
     p.p = p.p + p.v * sim.dt;
 }
 
 // One call per body. `a` is the invocation's own, and `pos` is every body.
-fn accelerate(i: i64, pos: const float4[:], a: float4&) {
+gpu simd fn accelerate(i: i64, pos: const float4[:], a: float4&) {
+    if i >= pos.len { return; }         // nothing says that pos is as long
     var sum = float3 { 0.0, 0.0, 0.0 };
     for q in pos { sum = sum + pull(pos[i], q); }
     a = float4 { sum.x, sum.y, sum.z, 0.0 };
@@ -772,25 +850,15 @@ par for &a, i in acc { accelerate(i, pos, a); }
 ```
 
 That loop is how a program runs the function on the CPU. The compiler checks
-a kernel by checking that loop, with the rules of spec §11.3 as they are:
-both functions above, called from such loops, pass today and run. So a kernel
-cannot write an element that is not its own, because it has no name for one.
-GLSL has no such check: two invocations that write one element are a race
-that nothing reports.
+a kernel's writes by checking that loop, with the rules of spec §11.3 as they
+are: both functions above, written without `gpu` and called from such loops,
+pass today and run. So a kernel cannot write an element that is not its own,
+because it has no name for one. GLSL has no such check: two invocations that
+write one element are a race that nothing reports.
 
-**The mark.** Whether such a function carries a mark is a separate choice.
-
-* **No mark.** `embed_shader` names the function, and what keeps it from
-  being a shader is reported there. This is the least syntax. An edit deep in
-  a helper then fails at a call far away.
-* **`gpu fn` as a claim**, in the manner of `abortfree fn`: checked where it
-  is declared, inferred for every function and printed by `--claims`
-  ([llm_frontier.md](llm_frontier.md#12-rules-for-a-new-claim)). A library
-  can then pin that its functions stay usable in shaders.
-* **An entry point of its own kind**, as `thread_fn` is. The declaration then
-  fixes the stage, and the function is nothing else.
-
-The plan starts with none, since the loop gives the check without one.
+On the CPU, `advance` gets lanes from a `par simd for` around its call, and
+`accelerate` runs its inner loop in the widest version the machine has, under
+a `par for` ([6.7](#67-gpu-beside-simd-and-the-other-words)).
 
 ### 7.2 For and against
 
@@ -801,9 +869,10 @@ For it:
   place, the lengths ([6.3](#63-layout-and-lengths)).
 * The program decides when data moves, what stays, what is waited for, and
   in what order with drawing.
-* The kernel is an ordinary function. A test can call it in a loop on the
-  CPU, under a debugger and with a debug build's checks, and a program can
-  run that loop where there is no device.
+* A kernel is still a function. A test can call it in a loop on the CPU,
+  under a debugger and with a debug build's checks, and a program can run
+  that loop where there is no device. Its floats then differ slightly from
+  the shader's ([6.5](#65-floats)).
 * Its writes are checked and its indexing is proven.
 * It is the form shading needs anyway ([section 8](#8-shading-stage-functions)).
 
@@ -811,6 +880,9 @@ Against it:
 
 * A kernel takes more writing than a marked loop: a function apart from the
   algorithm, a pipeline, the binding calls, the count of groups.
+* It goes by stricter rules than the code around it. A function that computes
+  in `f64`, or keeps an integer that needs 64 bits, cannot be called from
+  one, so a program may hold some helpers twice.
 * It is a map over elements. Atomics, memory shared by a group, a write to an
   element chosen at run time and a dispatch sized by an earlier one have no
   form in it. Such kernels stay GLSL, or wait for functions that only a
@@ -862,25 +934,26 @@ decides when data crosses.
 ## 8. Shading: stage functions
 
 A vertex or fragment stage is a function from its inputs to its outputs. It
-needs what [section 6](#6-a-goose-function-as-a-shader-what-compiling-one-needs)
-describes, and an interface of its own.
+is a `gpu fn` ([section 6](#6-gpu-fn-a-goose-function-as-a-shader)), with an
+interface of its own.
 
 ### 8.1 A stage as a function
 
 `bench/gpu_cost/shade_on_cpu.goose` holds the world shaders of
 `samples/30_mini_minecraft.goose` as Goose functions. They check and run
-today, as ordinary functions with a stand-in for the texture. In outline:
+today, as ordinary functions with a stand-in for the texture. In outline, as
+the `gpu fn`s they would be:
 
 ```goose
 // What the vertex stage hands the fragment stage.
 struct Surface { clip: float4, world: float3, normal: float3, uv: float2, shade: f32, material: f32 }
 
-fn world_vertex(v: Vertex, scene: Scene) -> Surface {
+gpu fn world_vertex(v: Vertex, scene: Scene) -> Surface {
     Surface { clip: mul(scene.view_proj, float4 { v.pos.x, v.pos.y, v.pos.z, 1.0 }), world: v.pos,
               normal: v.normal, uv: v.uv, shade: v.shade, material: v.material }
 }
 
-fn world_fragment(s: Surface, scene: Scene, atlas: Texture2D) -> float4 {
+gpu fn world_fragment(s: Surface, scene: Scene, atlas: Texture2D) -> float4 {
     var base = xyz(sample(atlas, s.uv));
     let direct = max(dot(s.normal, xyz(scene.sun)), 0.0) * scene.sun.w;
     ...
@@ -988,6 +1061,7 @@ most of the work is shared.
 |---|---|---|
 | Declarations from types: blocks, vertex inputs, passed values and buffers, with their layout checks and numbering | GLSL shaders, and every function's signature | 400 to 600 lines |
 | Additions to `vec` and `math`, and the rank of a literal | code for the CPU, and functions as shaders | 150 to 250 lines of library, about twenty of compiler |
+| `gpu fn`: the word, and its rules checked at the declaration | every function compiled as a shader | a few hundred lines, with the editors' grammars and the formatter |
 | A kernel's interface, and its check as a marked loop | kernels | a few hundred lines |
 | The printer of an inlined body | every function compiled as a shader | 1,500 to 3,000 lines |
 | Shader names for `math`, and later for sampling and derivatives | kernels need `math`; stages all three | a table |
@@ -1106,7 +1180,17 @@ Size: 150 to 250 lines of library, and about twenty in the compiler.
 
 What a program gains is [section 7](#7-computation-kernel-functions).
 
-1. **Acceptance.** `embed_shader("comp", f)` names a function. The checker
+1. **`gpu fn`.** The word is read where `checkfree` is (`AtCheckfree` in
+   `src/parser.h`), a keyword only there, and joins the editors' grammars
+   (`tree-sitter/grammar.js`, `vscode/syntaxes/goose.tmLanguage.json`) and
+   the formatter. Its rules
+   ([section 6](#6-gpu-fn-a-goose-function-as-a-shader)) are checked at the
+   declaration. What the function holds is judged from what the checker
+   already summarizes for every function, for the sake of marked loops
+   (`FnSpec::effects`, `FnSpec::outerwrites`). Its numbers and its aborts are
+   judged by the passes of point 3. `gpu simd fn` needs nothing more: the
+   versions are `simd`'s, and the shader ignores them.
+2. **Acceptance.** `embed_shader("comp", f)` names a `gpu fn`. The checker
    reads the interface from its signature ([7.1](#71-a-kernel-as-a-function))
    into the declarations of step 1, with step 1's layout rule for the uniform
    structs. It then builds the loop that the kernel stands for, a function
@@ -1114,7 +1198,7 @@ What a program gains is [section 7](#7-computation-kernel-functions).
    checks it as any marked loop (`TypeCheck::CheckParBody`). An error is
    reported at the `embed_shader` call with the chain into the function, as
    an error in a generic function is reported at what instantiated it.
-2. **The passes.** The loop goes through what a `simd for` goes through: its
+3. **The passes.** The loop goes through what a `simd for` goes through: its
    body inlined whole, and the bounds-check pass over the result. Two things
    that pass already computes are used.
    * What `abortfree fn` uses: each bounds check and each abort left in the
@@ -1122,13 +1206,21 @@ What a program gains is [section 7](#7-computation-kernel-functions).
      [implementation.md §5.11](../implementation.md#511-verification)).
    * The lane ranges (`Ast::lanefacts`), which say which 64-bit integers fit
      32 bits. One that does not is an error that names the value, in the
-     words of `--simd-report`.
+     words of `--simd-report`. The ranges are kept for the body of each
+     `simd for` today, and a `gpu fn` that no shader is made from needs them
+     for its own body.
+
+   The loop is a function that nothing calls, so these proofs rest on the
+   kernel's own text and not on what the program's calls of it establish.
+   Today's `abortfree` accepts the kernel of 7.1 without its test of
+   `pos.len`, from the lengths at its one call; a shader's buffers are not
+   those arrays.
 
    So the blob of a function is made after the optimizer and the bounds-check
    pass, where a GLSL shader's is made in the checker. `goose check` and the
    language server already run the generator without writing C, to report
-   what `abortfree` refuses, and a kernel's errors join those.
-3. **The printer,** a new `src/codegen_glsl.h` beside `src/codegen_spmd.h`.
+   what `abortfree` refuses, and a `gpu fn`'s errors join those.
+4. **The printer,** a new `src/codegen_glsl.h` beside `src/codegen_spmd.h`.
    It walks the inlined body as the lane emitter does, with struct values as
    their leaves and references as other names for places, and prints scalar
    GLSL:
@@ -1147,21 +1239,22 @@ What a program gains is [section 7](#7-computation-kernel-functions).
    and `--shader-source glsl` prints it, beside `msl` and `hlsl`. Buffers of
    words with bit casts are the one thing in it that hand-written shaders
    seldom use. `bench/gpu_cost/word_buffers.goose` runs them on two backends.
-4. **Lengths,** the change outside the compiler. The blob gets its next
+5. **Lengths,** the change outside the compiler. The blob gets its next
    version (`src/gfx_blob.h`, and the package's copy of it): a flag, and the
    slot of a uniform block that holds the length of each buffer. The package
    fills that block at a dispatch, from the sizes of the buffers bound. The
    block is also a part that a GLSL shader can name.
-5. **Tests.**
+6. **Tests.**
    * A generator of kernels in the manner of `test/spmd_fuzz.py`. Each kernel
      runs as its loop on the CPU and as a shader through `gfx` without a
      window. Integers must agree bit for bit, and floats within the bounds of
      [6.5](#65-floats). It runs on Direct3D 12 and Vulkan on a developer's
      machine, and on lavapipe in Linux CI.
-   * A fixture for each refusal, and the printed GLSL of a handful of kernels
-     compared with expected text.
-6. **The specification:** the interface, the subset, and the float rule
-   ([section 11](#11-open-questions)).
+   * A fixture for each rule of `gpu fn` and each refusal of an interface,
+     and the printed GLSL of a handful of kernels compared with expected
+     text.
+7. **The specification:** a section for `gpu fn` beside §7.19, with its four
+   rules and what it says of floats, and the interface of a kernel.
 
 Done when:
 
@@ -1176,13 +1269,13 @@ If the printer comes out at several times its estimate, or the backends keep
 disagreeing in ways the generator finds, the path ends here, and steps 1 and
 2 stand as they are.
 
-Size: 2,500 to 4,500 lines with checks and tests.
+Size: 3,000 to 5,000 lines with checks and tests.
 
 ### 10.4 Step 4: stage functions
 
 What a program gains is [section 8](#8-shading-stage-functions).
 
-1. **The interface** of a vertex and of a fragment function
+1. **The interface** of a vertex and of a fragment `gpu fn`
    ([8.1](#81-a-stage-as-a-function)) onto step 1's declarations: the vertex
    parameter as inputs, the result as the position and the passed values, a
    fragment function's result as its targets.
@@ -1221,8 +1314,9 @@ Size: 800 to 1,500 lines.
   for the loops over bytes.
 * **`precise`,** asked of cute_spirv, if equal bits for `+`, `-` and `*` are
   wanted where a device rounds to nearest.
-* **A claim,** `gpu fn`, if libraries want to pin that their functions stay
-  usable in shaders.
+* **The report.** `--claims` saying which functions would hold `gpu`, as it
+  does for `checkfree` and `abortfree`
+  ([llm_frontier.md](llm_frontier.md#12-rules-for-a-new-claim)).
 * **WGSL,** with a WebGPU target ([wasm.md](wasm.md)).
 
 ## 11. Open questions
@@ -1233,17 +1327,25 @@ Size: 800 to 1,500 lines.
   four `float4` with that name, or `gfx`'s alone.
 * **The integer literal** ([5.2](#52-a-literal-beside-an-f32)): whether
   `pow(x, 2)` should go where `pow(x, 2.0)` goes.
-* **The float rule.** What the specification says of a function compiled for
-  the GPU: that its float results are the device's, within what the graphics
-  APIs promise. Whether `precise` should be asked of cute_spirv, to get at
-  least `+`, `-` and `*` equal where a device rounds to nearest.
-* **The mark.** None at first. A claim or an entry point later, if at all
-  ([7.1](#71-a-kernel-as-a-function)).
+* **The float bounds.** The specification says that a `gpu fn`'s floats are
+  the device's. Whether it also states bounds, those the graphics APIs give
+  for each operation, or only that results may differ. Whether `precise`
+  should be asked of cute_spirv, to get at least `+`, `-` and `*` equal where
+  a device rounds to nearest.
+* **A `gpu simd fn` in a `simd for`.** A `simd fn` cannot be called from the
+  body of a `simd for` today. Whether a `gpu simd fn` called there should
+  give up its versions and be inlined, so that one kernel serves a shader,
+  versions and lanes ([6.7](#67-gpu-beside-simd-and-the-other-words)).
+* **A 64-bit parameter of a `gpu fn`.** A kernel's index is bounded by its
+  buffer. A helper that is itself declared `gpu` has no such bound for an
+  `i64` parameter. Whether a `requires` clause gives it one, or the parameter
+  has to be 32 bits wide.
 * **Aborts.** Refusal fits the language and makes every lookup at a computed
   index need a proof. Whether recording is wanted as well, for debug builds.
 * **A vertex function's result:** one struct that begins with the position,
   or the position and a struct ([8.1](#81-a-stage-as-a-function)).
-* **Functions only a shader may call.** How one is declared, and what it does
+* **Functions only a shader may call.** How one is declared, for which
+  `extern gpu fn` with the shader's name is one spelling, and what it does
   when a test runs its caller on the CPU: a stand-in body, as the texture of
   `bench/gpu_cost/shade_on_cpu.goose` has, or a refusal.
 * **Images.** Loops over bytes are the common marked loops, and on a GPU
@@ -1326,6 +1428,13 @@ The rest:
 * **Goose as the only shading language,** with GLSL removed. The printer and
   the dialect are a risk that a program must be able to step around
   ([section 3](#3-the-direction)).
+* **A function compiled as a shader without a mark,** refused only where
+  `embed_shader` names it. It is the least syntax. But such a function goes
+  by other rules than the code around it, 32 bits and the device's floats,
+  and a reader should see that at the function.
+* **A kernel as an entry point of its own kind,** as `thread_fn` is. Such a
+  function could not be called on the CPU, which is how a kernel is tested
+  and what a program runs where there is no device.
 * **A kernel that takes its whole buffer and an index,** and writes `ps[i]`.
   It reads as GLSL does, and needs a new rule for what `i` owns: today's
   rules refuse it, since a marked loop hands a function its captured arrays

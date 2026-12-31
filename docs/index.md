@@ -104,9 +104,9 @@ is built.
   have to be proven, what the lanes do not lower or compute slowly, and uneven
   work on the thread pool.
 * [Goose code on the GPU](design/gpu.md): a GLSL shader's declarations
-  written from Goose types, and Goose functions as compute, vertex and
-  fragment shaders beside GLSL. A plan, with measurements of what a trip to
-  the GPU costs beside `par simd for`.
+  written from Goose types, and `gpu fn`: Goose functions as compute, vertex
+  and fragment shaders beside GLSL. A plan, with measurements of what a trip
+  to the GPU costs beside `par simd for`.
 * [Coroutines](design/coroutines.md): yields in blocks and inside expressions,
   smaller frames, references into a frame, cleanup across a wait, and the
   library on top.

@@ -798,9 +798,13 @@ and no qualifier on a loop.
 What bears on claims is its [section on aborts](gpu.md#64-aborts). An abort
 has no form on a GPU, so code compiled for one has to be `abortfree`, or has
 to record a failing check for the program to report. With `abortfree`, a
-kernel has no access out of bounds, by proof. And `gpu fn` could itself be a
-claim: inferred for every function, reported, and pinned by the word
-([gpu.md](gpu.md#71-a-kernel-as-a-function)).
+kernel has no access out of bounds, by proof. Such a function is declared
+`gpu fn` ([gpu.md](gpu.md#6-gpu-fn-a-goose-function-as-a-shader)), which
+implies `abortfree` and adds rules for numbers: no doubles, and every 64-bit
+integer proven to fit 32 bits. Called on the CPU, the word changes nothing
+that the function computes, as rule 4 of
+[section 1.2](#12-rules-for-a-new-claim) asks. Run as a shader, its floats
+are the device's, and the word is there to say so.
 
 ## 10. Pools: the stale read
 
