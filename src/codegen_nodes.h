@@ -1475,8 +1475,7 @@ inline void Return::CgStmt(CodeGen &cg) {
         if (cg.cscopes[i].kind == CodeGen::SC_IB && cg.cscopes[i].ib->sf == target) {
             // A function with several results is never inlined (Optimizer::Scan).
             assert(vals.size() <= 1);
-            if (!vals.empty()) cg.GenExitValue(vals[0], i);
-            cg.EmitExitRestores(i);
+            cg.EmitExitRestores(i, vals.empty() ? "" : cg.GenExitValue(vals[0], i));
             cg.cscopes[i].usedbrk = true;
             cg.L("goto ", cg.cscopes[i].brklbl, ";");
             cg.termjump = true;

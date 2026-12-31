@@ -53,6 +53,20 @@ fn packed(d: i64) -> Node[varint] {
     } }]);
     return out;
 }
+// The value of a call in an earlier field ends no exit: the element left in a
+// later one is still dropped.
+struct Rec { name: u8[], kids: i32[], after: i32 }
+fn tag(i: i64) -> u8[] { if i == 1 { return "one"; } "other" }
+fn add(out: Rec[>..]&, i: i64) {
+    out.push(Rec { name: tag(i), kids: { if i % 2 == 1 { return; } [7, 8] }, after: 5 });
+}
+fn named(i: i64) -> Rec[] {
+    var out: Rec[>..] = [];
+    var dest .= out;
+    dest.push(Rec { name: tag(i), kids: { if i == 1 { return out; } [9] }, after: 4 });
+    return out;
+}
+struct Recs { v: i64, recs: Rec[varint], after: i32 }
 fn main() {
     local();
     var o: Node[>..] = [];
@@ -70,6 +84,11 @@ fn main() {
         print(xs, " ", r.after, " ", r.xs.len);
     }
     tail2();
+    var recs: Rec[>..] = [];
+    for i in 3 { add(recs, i); }
+    for i in 3 { recs.push(Rec { name: tag(i), kids: { if i == 0 { continue; } [i as! i32] }, after: 6 }); }
+    print(recs);
+    for i in 2 { print(Recs { v: i, recs: named(i), after: 3 }); }
 }
 fn far(d: i32) -> i32[>..] {
     var out: i32[>..] = [];

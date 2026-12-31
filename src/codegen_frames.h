@@ -1163,11 +1163,10 @@ inline void CodeGen::PopSc() {
     cscopes.pop_back();
 }
 
-// Restores for exiting down to (and including) scope index `to`.
-inline void CodeGen::EmitExitRestores(int to) {
+// Restores for exiting down to (and including) scope index `to`, with the
+// exit's own value, if it has one, landed on valstk (GenExitValue).
+inline void CodeGen::EmitExitRestores(int to, const string &valstk) {
     // A defer body run below may take exits of its own.
-    auto valstk = std::move(exitvalstk);
-    exitvalstk.clear();
     auto prop = propagating;
     for (auto i = (int)cscopes.size() - 1; i >= to; i--) {
         EmitAbandons(cscopes[i], to, valstk, prop);

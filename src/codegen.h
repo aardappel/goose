@@ -1102,12 +1102,9 @@ struct CodeGen {
     void PushSc(int kind);
     void EmitRestores(const CScope &s);
     void PopSc();
-    void EmitExitRestores(int to);
+    void EmitExitRestores(int to, const string &valstk = "");
     void EmitAbandons(const CScope &s, int to, const string &valstk, bool prop);
     void AbandonElems(const string &stk, int to);
-    // The stack the value of the exit being emitted was landed on, which
-    // GenExitValue sets and EmitExitRestores takes (EmitAbandons).
-    string exitvalstk;
     // An exit passing on a long-distance return in flight (PropagateReturn).
     bool propagating = false;
     struct Abandoning {
@@ -1747,7 +1744,7 @@ struct CodeGen {
     string ExitStart(Node *val, const string &stk, const string &lenlv, int open0);
     void LandValue(const string &stk, const string &top0, const string &start, TypeExpr *t,
                    const string &lenlv);
-    void GenExitValue(Node *val, int si);
+    string GenExitValue(Node *val, int si);
 
     // ------------------------------------------------------------------
     // Declarations and assignment.
