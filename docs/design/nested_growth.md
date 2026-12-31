@@ -42,6 +42,7 @@ added. The measurements are in
   - [4.1 A parent put in front of a finished child](#41-a-parent-put-in-front-of-a-finished-child)
   - [4.2 Walking without recursion](#42-walking-without-recursion)
   - [4.3 Append handles](#43-append-handles)
+  - [4.4 Saving and loading parent links](#44-saving-and-loading-parent-links)
 - [5. Options not worth adding](#5-options-not-worth-adding)
 - [6. Prior art](#6-prior-art)
 
@@ -108,7 +109,9 @@ ways, depending on the shape (section 2).
 * **No links while building.** A recursive builder cannot store a reference to a
   node it is building (the cycle store rule, §7.8). Self-relative parent links
   can be filled in by a second pass, and then the tree can no longer be
-  copied. Nothing is shared either: a DAG becomes a tree.
+  copied. Links to nested parents also limit what can be read back from an
+  image ([section 4.4](#44-saving-and-loading-parent-links)). Nothing is
+  shared either: a DAG becomes a tree.
 * **Reading needs recursion.** There is no way to step through a tree in one
   loop, so a query that prunes subtrees pays for a call per node. The quadtree
   written by hand as a flat array of nodes in the same order, each with the
@@ -122,6 +125,8 @@ ways, depending on the shape (section 2).
 * **Depth is native stack**, when building and in every walk the compiler
   generates (`==`, printing, verifying). A parser of untrusted input has to
   count its depth. `from_bytes` refuses images nested deeper than 1000.
+  [Section 4.2](#42-walking-without-recursion) describes an option for the
+  generated walks.
 * **One result at a time.** Only the array or the literal being returned may be
   open across the recursive call. A function that builds a tree and also
   collects, say, all its names into a second array takes that one from outside
@@ -184,6 +189,13 @@ one element type. For a type that holds only itself, `for n, depth in
 descend(tree)` could yield references, and a `skip` statement could go past a
 subtree. Worth doing if such queries show up in real programs.
 
+The compiler could also generate iterative walks for `from_bytes`, structural
+equality and printing, independently of any new loop syntax. An explicit
+stack would keep the position at which to resume each parent after visiting a
+child. This would move the cost of depth off the native stack. Verification
+could keep its depth limit to bound the space it uses on untrusted input.
+Recursive builders would still use the native stack.
+
 ### 4.3 Append handles
 
 A handle on a nested array, which may push whenever that array still ends at the
@@ -208,6 +220,44 @@ input of any depth. What it takes:
 The pushes that the present feature accepts are those for which that comparison
 is known to hold, so it would become the check elimination of this one, as
 bounds-check elimination is for indexing.
+
+### 4.4 Saving and loading parent links
+
+Consider a tree stored as one root in a `T[>..]`, as in
+[`recursive_links.goose`](../../test/codegen/recursive_links.goose).
+
+```goose
+struct T { v: i64, up: T&<u32>?, sub: T[] }
+```
+
+Once the tree is built, each child can point back to its parent through
+`up`. The offset is relative to the field itself, so `to_bytes` preserves
+it when it copies the whole array. The difficulty is verifying where that
+offset lands when reading the image back.
+
+For variable-size elements, `from_bytes` first records the start of each
+outer element. It then checks each link against those starts, also allowing
+the payload of an outer element with the matching variant tag
+([spec §12](../goose_spec.md#12-builtins-the-standard-library-and-what-v1-leaves-out)).
+The root is an outer element, so a child's link to the root passes. A
+grandchild's link to its parent lands inside the root's `sub` array. That
+parent has no recorded start, so `from_bytes` rejects the whole image and
+returns an empty array and `false`.
+
+There are two ways to handle this.
+
+1. **Rebuild the links after loading.** Save the image while the nullable
+   `up` fields are still null, or clear them before saving. After a successful
+   read, walk the tree once and set each child's `up` to the parent that
+   contains it. This works today because containment determines the parent.
+   It cannot recover arbitrary links between nodes.
+2. **Teach the verifier about nested targets.** During the first pass, record
+   the starts of nested `T` elements too. The link pass could then accept
+   those targets, retaining the type and variant tag checks. An offset
+   inside the image alone proves too little, since it could land in a
+   scalar field or an element of another type. This would preserve stored
+   links at the cost of tracking more targets. A valid link to a `T` would
+   still give no guarantee that it points to the actual parent.
 
 ## 5. Options not worth adding
 
