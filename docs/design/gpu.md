@@ -790,16 +790,19 @@ is compiled for the CPU, and takes nothing from them.
 * **`gpu simd fn`** is a `gpu fn` with the versions of a `simd fn`
   ([spec §7.12](../goose_spec.md#712-simd-fn-versions-per-instruction-set)):
   called on the CPU, it runs the widest version the machine has. To the
-  shader `simd` means nothing. It suits a kernel that holds a loop of its
-  own, such as the one over every body in
-  [7.1](#71-a-kernel-as-a-function).
-* **A `gpu fn` in a `simd for`.** A kernel that does a little work for each
-  element gets its lanes on the CPU from the loop around it:
-  `par simd for &p in ps { advance(p, sim); }` inlines the call and compiles
-  it to lanes. A `simd fn` cannot be called there today, since its call picks
-  a version at run time and the body of a `simd for` is inlined whole. So a
-  kernel is either marked `simd` or called from a `simd for`
-  ([section 11](#11-open-questions)).
+  shader `simd` means nothing.
+* **A kernel in a `simd for`.** A kernel gets lanes on the CPU from the loop
+  around it: `par simd for &p in ps { advance(p, sim); }` inlines the call
+  and compiles it to lanes.
+* **A `gpu simd fn` in a `simd for`** gives up its versions there. It is
+  inlined into the loop and compiled to lanes like any other call in the
+  body. Nothing is lost by that: the function that holds a `simd for` has
+  versions of its own, which the loop gives it
+  ([spec §11.3](../goose_spec.md#113-parallel-loops-simd-for-par-for-par-simd-for)).
+  So one kernel serves all three: a shader, lanes where a `simd for` calls
+  it, and versions where anything else does. This changes a rule. Today a
+  call of a `simd fn` in the body of a `simd for` is an error, because the
+  body is inlined whole and such a call picks a version at run time.
 * **`gpu inline fn`** is allowed. `checkfree` and `abortfree` are implied by
   `gpu`.
 * **`recursive`, `coro` and `thread_fn`** are errors with `gpu`, since none
@@ -856,9 +859,10 @@ pass today and run. So a kernel cannot write an element that is not its own,
 because it has no name for one. GLSL has no such check: two invocations that
 write one element are a race that nothing reports.
 
-On the CPU, `advance` gets lanes from a `par simd for` around its call, and
-`accelerate` runs its inner loop in the widest version the machine has, under
-a `par for` ([6.7](#67-gpu-beside-simd-and-the-other-words)).
+On the CPU, each gets lanes from a `par simd for` around its call. Under a
+`par for` or a plain loop, `accelerate` runs its inner loop in the widest
+version the machine has, since it is also a `simd fn`
+([6.7](#67-gpu-beside-simd-and-the-other-words)).
 
 ### 7.2 For and against
 
@@ -1188,8 +1192,12 @@ What a program gains is [section 7](#7-computation-kernel-functions).
    declaration. What the function holds is judged from what the checker
    already summarizes for every function, for the sake of marked loops
    (`FnSpec::effects`, `FnSpec::outerwrites`). Its numbers and its aborts are
-   judged by the passes of point 3. `gpu simd fn` needs nothing more: the
-   versions are `simd`'s, and the shader ignores them.
+   judged by the passes of point 3. For `gpu simd fn` the versions are
+   `simd`'s, and the shader ignores them. One rule changes for it: where the
+   check of a `simd for` body refuses a call of a `simd fn`
+   (`src/typecheck_flow.h`), a `gpu simd fn` is inlined instead
+   ([6.7](#67-gpu-beside-simd-and-the-other-words)), and spec §7.12 and
+   §11.3 say so.
 2. **Acceptance.** `embed_shader("comp", f)` names a `gpu fn`. The checker
    reads the interface from its signature ([7.1](#71-a-kernel-as-a-function))
    into the declarations of step 1, with step 1's layout rule for the uniform
@@ -1332,10 +1340,10 @@ Size: 800 to 1,500 lines.
   for each operation, or only that results may differ. Whether `precise`
   should be asked of cute_spirv, to get at least `+`, `-` and `*` equal where
   a device rounds to nearest.
-* **A `gpu simd fn` in a `simd for`.** A `simd fn` cannot be called from the
-  body of a `simd for` today. Whether a `gpu simd fn` called there should
-  give up its versions and be inlined, so that one kernel serves a shader,
-  versions and lanes ([6.7](#67-gpu-beside-simd-and-the-other-words)).
+* **Every `simd fn` in a `simd for`.** A `gpu simd fn` called there is
+  inlined ([6.7](#67-gpu-beside-simd-and-the-other-words)). The reason is not
+  about the GPU: the loop gives its function versions of its own. Whether the
+  same should hold for every `simd fn`, in place of today's error.
 * **A 64-bit parameter of a `gpu fn`.** A kernel's index is bounded by its
   buffer. A helper that is itself declared `gpu` has no such bound for an
   `i64` parameter. Whether a `requires` clause gives it one, or the parameter
