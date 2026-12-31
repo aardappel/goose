@@ -3980,6 +3980,15 @@ fn main() { go(); put(b[..]); go(); print(b); }
             r.fail("C depfile", str(e))
     r.show_task(depfile)
 
+    def spirv_opt():
+        from spirv_opt import check_spirv_opt
+        try:
+            check_spirv_opt(exe, gendir)
+            r.ok("optional spirv-opt: discovery, build optimization, disk cache, debug/O0 skip and fallback")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("optional spirv-opt", str(e))
+    r.show_task(spirv_opt)
+
     def emit_order():
         from emit_order import check_emit_order
         try:

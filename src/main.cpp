@@ -1947,7 +1947,17 @@ int Main(int argc, char **argv) {
     }
     if (!shaderfile.empty()) {
         try {
-            DumpShader(shaderfile, shadersource);
+            auto blob = CompileShaderFile(shaderfile);
+            if (optlevel > 0) {
+                auto tool = FindSpirvOpt();
+                if (!tool.path.empty()) {
+                    ShaderOptStats st;
+                    if (!OptimizeShaderBlob(blob, tool, st) && !st.warn.empty())
+                        fprintf(stderr, "warning: spirv-opt failed on %s (%s); keeping unoptimized SPIR-V\n",
+                                shaderfile.c_str(), st.warn.c_str());
+                }
+            }
+            DumpShaderBlob(blob, shadersource);
         } catch (CompileError &e) {
             PrintDiagnosticText(e.msg);
             return 1;
@@ -2161,6 +2171,10 @@ int Main(int argc, char **argv) {
         // A check of an outlined loop needs its frame analysis but no C.
         auto checkonly = nocgen && !stacks && !simdreport && !reports && !bce.ClaimsNoAbort();
         if (checkonly && !ast.hasoutlinedloops) return 0;
+        // Release `goose build`: optimize embedded SPIR-V with spirv-opt when
+        // installed (skipped for --debug, -O0, --dry-run, JIT and checks).
+        if (verb == "build" && !debug && optlevel > 0 && !nocgen && !dryrun)
+            OptimizeShaders(ast, verbose || stats, msgs);
         // Sidecar headers share --include's position after generated types.
         // They belong to every loaded package, not just those with a native
         // part: a header-only adapter needs no separate compilation or loading.
