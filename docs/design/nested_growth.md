@@ -1,10 +1,10 @@
 # Nested growth: trees built in place in one array
 
-A type may hold a `T[]` of itself ([spec §3.4](../goose_spec.md#34-placement-rules-what-may-contain-what)),
-and a recursive function builds such a tree in place, by returning a `T[>..]`
-that it pushes the results of its own calls into
-([§7.8](../goose_spec.md#78-recursion)). A whole tree is then one flat value in
-one run of bytes, with no links and no pool:
+A type may hold values of itself ([spec §3.4](../goose_spec.md#34-placement-rules-what-may-contain-what)),
+as a `T[]` or as a field, and a recursive function builds such a tree in place,
+by returning a literal with the results of its own calls in it, or a `T[>..]`
+that it pushes them into ([§7.8](../goose_spec.md#78-recursion)). A whole tree is
+then one flat value in one run of bytes, with no links and no pool:
 
 ```goose
 struct Member { key: u8[varint], val: Json.. }
@@ -15,6 +15,10 @@ enum Json {
     Arr { kids: Json..[] },
     Obj { members: Member[] },
 }
+enum Expr {
+    Num { v: f64 },
+    Add { l: Expr.., r: Expr.. },
+}
 ```
 
 Which container may grow at any time follows from the nesting of the calls, so
@@ -24,7 +28,7 @@ is compiled is in [implementation.md](../implementation.md) (§3.2, §3.11, §6.
 discussion that led to it.
 
 This note records what the feature turned out to be good and bad at, from
-writing the same six programs with and without it, and what could still be
+writing the same seven programs with and without it, and what could still be
 added. The measurements are in
 [bench/nested_growth.md](../../bench/nested_growth.md).
 
@@ -35,7 +39,7 @@ added. The measurements are in
 - [2. What it cannot do](#2-what-it-cannot-do)
 - [3. Is it too restrictive](#3-is-it-too-restrictive)
 - [4. What could be added](#4-what-could-be-added)
-  - [4.1 A child held directly](#41-a-child-held-directly)
+  - [4.1 A parent put in front of a finished child](#41-a-parent-put-in-front-of-a-finished-child)
   - [4.2 Walking without recursion](#42-walking-without-recursion)
   - [4.3 Append handles](#43-append-handles)
 - [5. Options not worth adding](#5-options-not-worth-adding)
@@ -46,8 +50,8 @@ added. The measurements are in
 ## 1. What it is good at
 
 The programs are a JSON parser, an S-expression reader, an infix expression
-parser, a quadtree over points, a trie of words, and complete trees of several
-arities. Each is compared with a pool of nodes linked by 4-byte relative
+parser, a calculator that takes derivatives of prefix expressions, a quadtree
+over points, a trie of words, and complete binary trees. Each is compared with a pool of nodes linked by 4-byte relative
 references, which is how Goose programs held trees before.
 
 * **The code is the plain recursive one.** A recursive-descent parser returns
@@ -57,15 +61,19 @@ references, which is how Goose programs held trees before.
   previous one, and hands back a reference. The programs are about as long
   either way, but there is nothing in the nested ones to link wrongly.
 * **Memory.** No links, no padding of small variants to the size of large ones,
-  and strings inside their node. That took a quarter to two thirds off all of
-  the trees but one (section 2).
+  and strings inside their node. That took a fifth to two thirds off all of the
+  trees but one (section 2).
 * **A tree is a value.** It is copied by one `memcpy`, compared, printed, saved
   with `to_bytes`, verified by `from_bytes`, and sent to a worker, with no code
   of its own and no relocation. A pool of links needs a base to be relative to.
-* **Skipping is free.** Each nested array has its size in bytes in front, so
-  going past a child does not read it. Looking up a member of a large document
-  touches only the keys on the path, where a linked list of children lies
-  scattered over the pool. In the JSON program that made lookups twice as fast.
+* **Rewriting from the top down** takes nothing but the recursion: a derivative
+  is one literal per rule, with `copy` for each subtree that stays, which is one
+  `memcpy`. Written that way it ran almost twice as fast as copying linked nodes.
+* **Skipping is free.** Each nested array has its size in bytes in front, and so
+  has each node with children as fields, so going past a child does not read it.
+  Looking up a member of a large document touches only the keys on the path,
+  where a linked list of children lies scattered over the pool. In the JSON
+  program that made lookups twice as fast.
 * **Failure is clean.** An error found deep in the input leaves by one
   `return ... from`, and the half-built tree is gone. With a pool the nodes made
   so far stay in it.
@@ -87,7 +95,9 @@ ways, depending on the shape (section 2).
   terms instead. That shape follows the grammar and evaluates as fast, but every
   lone operand is wrapped in a node per level, which made this the one tree that
   takes more memory than its linked form. The same goes for anything
-  built bottom up, such as merging the two lightest trees in Huffman coding.
+  built bottom up, such as merging the two lightest trees in Huffman coding, and
+  for a rewrite that has to see its rewritten children first, such as folding
+  constants.
 * **A finished node is finished.** Children are never added, removed or
   replaced. An edit is a rebuild that copies the untouched subtrees, which is
   fast (a `memcpy` each) but still in the size of the tree. Fixed-size fields
@@ -103,11 +113,12 @@ ways, depending on the shape (section 2).
   loop, so a query that prunes subtrees pays for a call per node. The quadtree
   written by hand as a flat array of nodes in the same order, each with the
   place where its subtree ends, answers its queries in two thirds of the time.
-* **A full walk of small nodes is slower than following links.** Links laid out
-  in the order of the walk are read as sequentially as the bytes are, and going
-  past an inline element takes its size, which depends on its tag. The walks
-  took from a fifth less time than the linked ones (nodes with text inline) to
-  60% more (nodes with nothing in them).
+* **A full walk of small nodes in arrays is slower than following links.** Links
+  laid out in the order of the walk are read as sequentially as the bytes are,
+  and going past an inline element takes its size, which depends on its tag. The
+  walks took from a fifth less time than the linked ones (nodes with text inline)
+  to 60% more (nodes with nothing in them). Children held as fields need no loop
+  and no count, and walk about as fast as links do.
 * **Depth is native stack**, when building and in every walk the compiler
   generates (`==`, printing, verifying). A parser of untrusted input has to
   count its depth. `from_bytes` refuses images nested deeper than 1000.
@@ -135,23 +146,33 @@ data, but neither edits nor bottom-up trees.
 
 ## 4. What could be added
 
-### 4.1 A child held directly
+### 4.1 A parent put in front of a finished child
 
-An array is the only way for a type to hold itself, so a node with exactly two
-children says `kids: Expr[]`, with the count checked by the program, or none at
-all. A payload that holds its own type directly, as in
-`enum Expr { Num { v: f64 }, Neg { e: Expr.. }, Add { l: Expr.., r: Expr.. } }`,
-would be just as finite, since some variant does not hold it. It needs:
+A finished child that is still the last thing on its stack can become the first
+child of a new node by moving its bytes up by the size of the node's head (tag,
+size, the fields before it), since nothing inside it depends on where it lies
+unless it has self-relative references. That is what infix parsing needs:
 
-* the rule that a value must be able to end: some variant whose payload does
-  not contain the type, for each type on the cycle;
-* sizes: a field behind a direct child is found by walking the child, unless
-  the bytes it takes are stored in front of it as they are for an array;
-* the checker and the generated walkers as they are, since both follow
-  recursive types already.
+```goose
+var l: Expr.. = product();
+while at('+') { l = Expr.Add { l: move(l), r: product() }; }   // Not possible now.
+```
 
-It would take the 8-byte prefix off each such child, and the wrapper array out
-of the source. It does not help with building bottom up.
+What it takes:
+
+* **A local that a recursive function may have.** Such a function may hold only
+  the variable-size local that every return hands back (§7.8). `l` is that one,
+  and `r` is built behind it as a push would be.
+* **A replacement in place.** `l` changes its variant, which is sound where
+  nothing refers into it: the condition a shrink of an array already has (§9.2).
+  This alone is enough to fold constants: build the node with its folded
+  children, and make it a number if both of them are.
+* **The cost.** Each step moves all that came before, so a chain of `n` operands
+  moves in the order of `n²` bytes. That is nothing for source text and wrong for
+  a list with a million elements, and the spelling should show it.
+
+This would lift the limit that matters most in section 2, at compile time only.
+It is the first of these to add if a program needs it.
 
 ### 4.2 Walking without recursion
 

@@ -940,6 +940,7 @@ inline vector<string> CodeGen::GenForward(Call *c, const vector<TypeExpr *> &ret
     // A tag written ahead of the call sits in front of whatever an exit
     // taken in the call's arguments builds on its stack (ExitStart).
     deque<OpenAt> open;
+    vector<string> words(rets.size());
     for (size_t i = 0; i < rets.size(); i++) {
         auto ct = c->rettypes[i];
         if (TEq(ct, rets[i])) {
@@ -953,7 +954,7 @@ inline vector<string> CodeGen::GenForward(Call *c, const vector<TypeExpr *> &ret
         }
         if (ct->kind == TY_VARIANT && IsBytesT(ct)) {
             open.emplace_back(*this, chans[i].s);
-            dsts.push_back(VariantBehindTag(ct, rets[i], chans[i]));
+            dsts.push_back(VariantBehindTag(ct, rets[i], chans[i], words[i]));
             continue;
         }
         auto &lv = arrived[i];
@@ -977,6 +978,7 @@ inline vector<string> CodeGen::GenForward(Call *c, const vector<TypeExpr *> &ret
     }
     auto res = EmitCall(c, dsts[0], &dsts);
     open.clear();
+    for (size_t i = 0; i < rets.size(); i++) CloseVariant(words[i], chans[i].s);
     vector<string> vals(rets.size());
     for (size_t i = 0; i < rets.size(); i++) {
         auto rt = rets[i];
@@ -1101,7 +1103,7 @@ inline void CodeGen::EmitPrefixPatch(const string &pref, TypeArray *a, const str
     if (ls != IS_VARINT) {
         EmitLenCheck(ls, count);
         L("*(", IntCT(ls), " *)", pref, " = (", IntCT(ls), ")(", count, ");");
-        if (!bytes.empty()) EmitBytesStore(a, cat(pref, " + ", IntSize(ls)), bytes);
+        if (!bytes.empty()) EmitBytesStore(BytesStore(a), cat(pref, " + ", IntSize(ls)), bytes);
         return;
     }
     L("if ((", count, ") < 128) {");
@@ -1119,7 +1121,8 @@ inline void CodeGen::EmitPrefixPatch(const string &pref, TypeArray *a, const str
     L(TopW(stk), " += ", ms, " - 1;");
     ind--;
     L("}");
-    if (!bytes.empty()) EmitBytesStore(a, cat(pref, " + GS_ULEB_SIZE(", pref, ")"), bytes);
+    if (!bytes.empty())
+        EmitBytesStore(BytesStore(a), cat(pref, " + GS_ULEB_SIZE(", pref, ")"), bytes);
 }
 
 // Completes a named result whose elements are already at the destination:

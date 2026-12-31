@@ -1634,6 +1634,7 @@ struct TypeCheck {
     bool HoldsPlainRef(TypeExpr *t);
     bool HoldsPlainRefWalk(TypeExpr *t);
     bool HasDefault(TypeExpr *t, string &why);
+    vector<EnumInst *> defaulting;   // The enums HasDefault is asked about, outermost first.
 
     // Linear values (§5.5). A type holds an obligation
     // where it is `linear` or holds a `linear` value by value; a slot of such a
@@ -1730,6 +1731,10 @@ struct TypeCheck {
     void BeginTypeBuild() { typesbuilding++; }
     void EndTypeBuild();
     void EndRecursiveBuild();
+    bool Unfinished(TypeExpr *t);
+    bool ZeroEnds(TypeExpr *t);
+    void ValuesEnd();
+    void HeldDirectly();
     void ValidatePointee(TypeExpr *t, Line l);
     void NoFixedLinearElems(TypeExpr *t, Line l);
 

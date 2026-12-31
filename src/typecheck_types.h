@@ -256,11 +256,10 @@ inline void TypeCheck::CheckResizableSelfRel(EnumInst *inst) {
 
 // A variant's payload is validated where the enum's build reaches the
 // variant, or earlier where a payload of the same enum holds the variant
-// type by value (ValidateType): one met again while its own payload is
-// being validated holds itself.
+// type by value (ValidateType).
 inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
     if (inst->vbuilt[vi]) return;
-    inst->vbuilt[vi] = 1;
+    inst->vbuilt[vi] = true;
     auto en = inst->en;
     auto &v = en->variants[vi];
     auto lastreal = LastRealField(v.fields);
@@ -282,7 +281,6 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
         }
         if (c != SC_FIXED) inst->allfixed = false;
     }
-    inst->vbuilt[vi] = 2;
 }
 
 // What an enum holds by field i of its variant vi: no linear value, and
@@ -344,6 +342,119 @@ inline bool TypeCheck::MayRecurse(TypeExpr *t) {
     }
 }
 
+// Whether t is an instance whose fields are still being validated, which only
+// a type it holds by value asks.
+inline bool TypeCheck::Unfinished(TypeExpr *t) {
+    if (t->kind == TY_STRUCT) {
+        auto inst = GetStructInst(t);
+        return !inst->validated && !inst->st->stateof;
+    }
+    return t->kind == TY_ENUM && !GetEnumInst(t)->validated;
+}
+
+// Every one of the instances just built must have a value that ends (§3.4):
+// a struct or a variant has one where all its fields do, and an enum where
+// some variant does. An array of any length may be empty.
+inline void TypeCheck::ValuesEnd() {
+    set<const FieldRun *> open;   // The ones not known to end.
+    for (auto si : recursing.structs) open.insert(&si->run);
+    for (auto ei : recursing.enums) for (auto &run : ei->runs) open.insert(&run);
+    auto ends = [&](TypeExpr *t) {
+        if (t->kind != TY_STRUCT && t->kind != TY_ENUM && t->kind != TY_VARIANT) return true;
+        for (auto &run : FieldRuns(t)) if (!open.count(&run)) return true;
+        return FieldRuns(t).empty();
+    };
+    auto endless = [&](const FieldRun *run) -> TypeExpr * {
+        for (auto ft : *run->ftypes) if (ft && !ends(ft)) return ft;
+        return nullptr;
+    };
+    for (auto changed = true; changed;) {
+        changed = false;
+        for (auto it = open.begin(); it != open.end();) {
+            if (endless(*it)) {
+                ++it;
+            } else {
+                it = open.erase(it);
+                changed = true;
+            }
+        }
+    }
+    if (open.empty()) return;
+    // From one of them, the outermost first, by way of a field that does not
+    // end each time, to one met before.
+    const FieldRun *run = nullptr;
+    auto first = [&](const FieldRun &r) { if (!run && open.count(&r)) run = &r; };
+    for (auto i = recursing.structs.size(); i--;) first(recursing.structs[i]->run);
+    for (auto i = recursing.enums.size(); i--;) for (auto &r : recursing.enums[i]->runs) first(r);
+    set<const FieldRun *> met { run };
+    for (;;) {
+        auto t = endless(run);
+        run = &FieldRuns(t).front();
+        if (met.insert(run).second) continue;
+        auto line = t->line;
+        string name;
+        if (t->kind == TY_STRUCT) {
+            line = t->struc->st->line;
+            name = cat("struct ", t->struc->st->name, " contains itself by value");
+        } else if (t->kind == TY_ENUM) {
+            line = t->enu->en->line;
+            name = cat("enum ", t->enu->en->name, " contains itself by value in each variant");
+        } else {
+            line = t->var->adt->enu->en->line;
+            name = cat("variant ", TypeStr(t), " contains itself by value");
+        }
+        Error(line, cat(name, ", so no value of it would ever end (§3.4)"));
+    }
+}
+
+// Which variants hold their enum directly, and the size class of the types
+// that hold themselves that way: what was assumed of it while they were
+// being built (ClassOf).
+inline void TypeCheck::HeldDirectly() {
+    set<const FieldRun *> seen;
+    // A value of type t holds one of the instance x's outside of arrays.
+    function<bool(TypeExpr *, const void *)> holds = [&](TypeExpr *t, const void *x) {
+        if (t->kind == TY_STRUCT && GetStructInst(t) == x) return true;
+        if (t->kind == TY_ENUM && GetEnumInst(t) == x) return true;
+        if (t->kind != TY_STRUCT && t->kind != TY_ENUM && t->kind != TY_VARIANT) return false;
+        for (auto &run : FieldRuns(t))
+            if (seen.insert(&run).second)
+                for (auto ft : *run.ftypes) if (ft && holds(ft, x)) return true;
+        return false;
+    };
+    auto itself = [&](const FieldRun &run, const void *x) {
+        seen.clear();
+        for (auto ft : *run.ftypes) if (ft && holds(ft, x)) return true;
+        return false;
+    };
+    auto fits = [&](SizeClass c, Line l, const char *what, string_view name) {
+        if (c == SC_RESIZABLE)
+            Error(l, cat(what, name, " holds itself by value, so it cannot be resizable: hold a "
+                         "T[] where it has a T[>..], filled where it is built (§3.4)"));
+    };
+    for (auto ei : recursing.enums) {
+        vector<uint8_t> self;
+        for (auto &run : ei->runs) self.push_back(itself(run, ei));
+        if (find(self.begin(), self.end(), 1) == self.end()) continue;
+        fits(ei->varclass, ei->en->line, "enum ", ei->en->name);
+        ei->holdsself = std::move(self);
+    }
+    for (auto si : recursing.structs)
+        if (itself(si->run, si)) fits(si->sclass, si->st->line, "struct ", si->st->name);
+}
+
+// Whether bytes all zero are a value of the flat type t: every ADT in it is
+// at its first variant, which must not be one that holds the ADT itself, as
+// that one stores the size of what it holds.
+inline bool TypeCheck::ZeroEnds(TypeExpr *t) {
+    if (t->kind == TY_ARRAY) return t->arr->akind != A_FIXED || ZeroEnds(t->arr->sub);
+    if (t->kind != TY_STRUCT && t->kind != TY_ENUM && t->kind != TY_VARIANT) return true;
+    if (t->kind == TY_ENUM)
+        if (auto ei = GetEnumInst(t); !ei->holdsself.empty() && ei->holdsself[0]) return false;
+    for (auto ft : *FieldRuns(t).front().ftypes) if (ft && !ZeroEnds(ft)) return false;
+    return true;
+}
+
 // The outermost of the instances that may lead back to themselves is built:
 // every one of them has its size class, which no array's elements bear on, so
 // the elements that waited are checked now, and the types those build.
@@ -364,6 +475,8 @@ inline void TypeCheck::EndRecursiveBuild() {
                          "; a type holding an array of its own type holds it as a ",
                          TypeStr(t->arr->sub), "[], filled where it is built (§3.4)"));
     }
+    ValuesEnd();
+    HeldDirectly();
     // A value of type t holds one of the instance x's.
     function<bool(TypeExpr *, const void *)> holds = [&](TypeExpr *t, const void *x) {
         if (t->kind == TY_ARRAY) return holds(t->arr->sub, x);
@@ -388,10 +501,9 @@ inline void TypeCheck::EndRecursiveBuild() {
                       waslinear != linear;
         };
         for (auto si : recursing.structs) collect(si, si->holdslinear);
-        for (auto ei : recursing.enums) {
-            auto linear = false;
-            collect(ei, linear);
-        }
+        // One holding a linear value is an error, below.
+        auto linear = true;
+        for (auto ei : recursing.enums) collect(ei, linear);
     }
     for (auto &[t, l, chain] : recursing.elems) NoFixedLinearElems(t, l);
     for (auto si : recursing.structs) {
@@ -518,19 +630,17 @@ inline SizeClass TypeCheck::ClassOf(TypeExpr *t) {
         case TY_STRUCT: {
             auto inst = GetStructInst(t);
             // Still being validated = the struct (transitively) contains
-            // itself by value; references to self are fine (fixed class). A
-            // coroutine's state is fixed-size whatever its layout check
-            // finds, and unvalidated until that is done.
-            if (!inst->validated && !inst->st->stateof)
-                Error(t->line, cat("struct ", inst->st->name, " contains itself by value"));
-            return inst->sclass;
+            // itself by value. Its values end only if a variable-mode ADT
+            // is on the way (ValuesEnd), so it is variable-size, and not
+            // more than that (HeldDirectly). A coroutine's state is
+            // fixed-size whatever its layout check finds, and unvalidated
+            // until that is done.
+            return Unfinished(t) ? SC_VARIABLE : inst->sclass;
         }
         case TY_ENUM: {
             if (!t->enu->varmode) return SC_FIXED;
             auto inst = GetEnumInst(t);
-            if (!inst->validated)
-                Error(t->line, cat("enum ", inst->en->name, " contains itself by value"));
-            return inst->varclass;
+            return Unfinished(t) ? SC_VARIABLE : inst->varclass;
         }
         case TY_ARRAY:
             switch (t->arr->akind) {
@@ -775,13 +885,20 @@ inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
                 return false;
             }
             // Variant 0 is the default variant.
+            auto inst = GetEnumInst(t);
+            if (find(defaulting.begin(), defaulting.end(), inst) != defaulting.end()) {
+                why = cat(TypeStr(t), " is the type itself, whose default would never end");
+                return false;
+            }
+            Saved<vector<EnumInst *>> within(defaulting, defaulting);
+            defaulting.push_back(inst);
             if (filled(runs[0], why)) return true;
             auto &variants = t->enu->en->variants;
             why = cat("the default of ", TypeStr(t), " is its first variant, ", variants[0].name,
                       ", whose ", why);
             // Where only the order of the variants is in the way, say so.
             string unused;
-            for (size_t i = 1; i < runs.size(); i++) {
+            for (size_t i = 1; i < runs.size() && defaulting.size() == 1; i++) {
                 if (!filled(runs[i], unused)) continue;
                 why += cat("; ", variants[i].name,
                            " has a default, which would be used if it were declared first");
@@ -963,7 +1080,9 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
         case TY_ENUM: {
             auto inst = GetEnumInst(t);
             if (!inst->validated && !t->enu->varmode)
-                Error(l, cat("enum ", t->enu->en->name, " contains itself by value"));
+                Error(l, cat("enum ", t->enu->en->name, " contains itself by value: a payload "
+                             "holds one in variable mode (", t->enu->en->name, "..), as its "
+                             "size varies (§3.4)"));
             if (inst->validated && !t->enu->varmode && !inst->allfixed)
                 Error(l, cat("enum ", t->enu->en->name, " has non-fixed-size payloads and "
                              "can only be used in variable mode (",
@@ -980,13 +1099,8 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
             if (t->var->adt->kind != TY_ENUM)
                 Error(l, cat("variant type of non-ADT type ", TypeStr(t->var->adt)));
             auto inst = GetEnumInst(t->var->adt);
-            if (!inst->validated) {
-                auto vi = (size_t)inst->en->VariantIndex(t->var->variant);
-                if (inst->vbuilt[vi] == 1)
-                    Error(l, cat("variant ", inst->en->name, ".", t->var->name,
-                                 " contains itself by value"));
-                BuildVariant(inst, vi);
-            }
+            if (!inst->validated)
+                BuildVariant(inst, (size_t)inst->en->VariantIndex(t->var->variant));
             break;
         }
         case TY_ARRAY: {
@@ -1007,6 +1121,23 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
                 Error(l, cat("an array of linear-holding elements (", TypeStr(t), ") is not ",
                              pos == VT_RET ? "returned" : "passed", " by value: declare it "
                              "where it lives, and pass a reference to it"));
+            // All its slots are there whatever is in them.
+            if (t->arr->akind == A_FIXED || t->arr->akind == A_LIMITED ||
+                t->arr->akind == A_GROWSHRINK) {
+                function<TypeExpr *(TypeExpr *)> open = [&](TypeExpr *x) -> TypeExpr * {
+                    if (Unfinished(x)) return x;
+                    if (x->kind == TY_ARRAY) return nullptr;
+                    TypeExpr *found = nullptr;
+                    AnyField(x, [&](TypeExpr *ft) { return (found = open(ft)) != nullptr; });
+                    return found;
+                };
+                if (auto x = open(t->arr->sub))
+                    Error(l, cat(x->kind == TY_STRUCT ? cat("struct ", x->struc->st->name)
+                                                      : cat("enum ", x->enu->en->name),
+                                 " contains itself by value: the slots of ", TypeStr(t),
+                                 " are all there, whatever is in them; use ",
+                                 TypeStr(t->arr->sub), "[] (§3.4)"));
+            }
             auto ec = ClassOf(t->arr->sub);
             switch (t->arr->akind) {
                 case A_FIXED:
@@ -2190,18 +2321,27 @@ inline bool TypeCheck::HoldsByValue(TypeExpr *t, TypeExpr *of, vector<TypeExpr *
 // The places storage of type t holds `of`s in by value, counted up to 2: the
 // elements of one array of them are one place; an `of` outside such an
 // array, or inside another `of`, or in each element of an array of
-// something else, makes more.
+// something else, or in a type that holds itself, makes more.
 inline int TypeCheck::ElemArrayPlaces(TypeExpr *t, TypeExpr *of) {
-    vector<TypeExpr *> open;
-    if (TopConstEq(t, of) || LoadedTypeEq(t, of)) return 2;
-    if (t->kind == TY_ARRAY) {
-        if (!TopConstEq(t->arr->sub, of) && !LoadedTypeEq(t->arr->sub, of))
-            return HoldsByValue(t->arr->sub, of, open) ? 2 : 0;
-        return AnyField(of, [&](TypeExpr *ft) { return HoldsByValue(ft, of, open); }) ? 2 : 1;
-    }
-    auto n = 0;
-    EachFieldAgain(FieldRuns(t), [&](TypeExpr *ft) { n = min(2, n + ElemArrayPlaces(ft, of)); });
-    return n;
+    vector<TypeExpr *> within;
+    auto again = false;
+    function<int(TypeExpr *)> places = [&](TypeExpr *t) {
+        vector<TypeExpr *> open;
+        if (TopConstEq(t, of) || LoadedTypeEq(t, of)) return 2;
+        if (t->kind == TY_ARRAY) {
+            if (!TopConstEq(t->arr->sub, of) && !LoadedTypeEq(t->arr->sub, of))
+                return HoldsByValue(t->arr->sub, of, open) ? 2 : 0;
+            return AnyField(of, [&](TypeExpr *ft) { return HoldsByValue(ft, of, open); }) ? 2 : 1;
+        }
+        for (auto w : within) if (TopConstEq(w, t)) { again = true; return 0; }
+        within.push_back(t);
+        auto n = 0;
+        EachFieldAgain(FieldRuns(t), [&](TypeExpr *ft) { n = min(2, n + places(ft)); });
+        within.pop_back();
+        return n;
+    };
+    auto n = places(t);
+    return n && again ? 2 : n;
 }
 
 // Whether a reference to an `elem` rooted exactly at r is an element of the

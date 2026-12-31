@@ -21,9 +21,10 @@ WORKLOADS = {
     "json": ["nested", "linked", "std"],
     "sexp": ["nested", "linked"],
     "expr": ["nested", "linked"],
-    "quad": ["nested", "linked", "flat"],
+    "calc": ["nested", "direct", "linked"],
+    "quad": ["nested", "direct", "linked", "flat"],
     "trie": ["nested", "linked"],
-    "trees": ["nested", "linked"],
+    "trees": ["nested", "direct", "linked"],
 }
 
 

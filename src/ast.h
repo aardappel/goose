@@ -2420,10 +2420,14 @@ struct EnumInst {
     bool flat = true;
     bool validated = false;
     bool recursive = false;               // As StructInst::recursive.
+    // Per variant, whether its payload holds a value of this enum itself, by
+    // way of fields alone rather than an array's elements (§3.4). Empty where
+    // none does.
+    vector<uint8_t> holdsself;
     bool pending = false;                 // As StructInst::pending.
     bool failed = false;                  // As StructInst::failed.
-    // Per variant while the instance is being built: 1 while its payload's
-    // fields are being validated, 2 once they are.
+    // Per variant while the instance is being built, whether its payload's
+    // fields were validated, or are being.
     vector<uint8_t> vbuilt;
 };
 
@@ -2508,8 +2512,8 @@ template<typename F> bool AnyFieldOf(span<const FieldRun> runs, F f) {
     return false;
 }
 
-// Every field each time the type is met, for a walk that ends by itself: one
-// that keeps what it has seen, or never goes through an array.
+// Every field each time the type is met, for a walk that ends by itself, as
+// one that keeps what it has seen does.
 template<typename F> void EachFieldAgain(span<const FieldRun> runs, F f) {
     for (auto &run : runs)
         for (auto ft : *run.ftypes) if (ft) f(ft);

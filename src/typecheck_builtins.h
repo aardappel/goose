@@ -166,6 +166,12 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                 c->qtype = t;
                 return VoidVal();
             }
+            auto polls = d.kind == B_QPOLL || !args.empty();
+            if (polls && !ZeroEnds(t))
+                Error(c, cat(d.name, " hands back bytes all zero where there is no message, "
+                             "which are no value of type ", TypeStr(t), ": the first variant of "
+                             "an enum in it holds the enum itself, so declare another one first "
+                             "(§11.2)"));
             NoteQueue(false, t, c);
             c->rettypes.push_back(t);
             Val first;
@@ -173,7 +179,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             first.Set(TempRoot(), false);
             lastcallrets.clear();
             lastcallrets.push_back(first);
-            if (d.kind == B_QPOLL || !args.empty()) {
+            if (polls) {
                 Val b2;
                 b2.type = ast.booltype;
                 c->rettypes.push_back(ast.booltype);

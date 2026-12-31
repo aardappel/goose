@@ -797,12 +797,10 @@ validate them, and compute the derived properties every later pass reads:
   itself a frame object. This is the shape that codegen keeps in the frame
   as a C struct, with the tail's header last. A root owner is not a frame object;
 * `validated`, which is false while the instantiation is being built and so
-  detects a struct or enum that contains itself by value other than as the
-  elements of a variable array, and per variant
-  `vbuilt`, which does the same for a variant type held by value in a
-  payload of its own enum (`BuildVariant` validates a variant's payload
-  when the enum's build reaches it, or earlier where such a payload holds
-  the variant). The pointee of a reference or slice waits (`laterpointees`)
+  detects a struct or enum that contains itself by value, and per variant
+  `vbuilt`: `BuildVariant` validates a variant's payload once, when the
+  enum's build reaches it, or earlier where a payload of the same enum holds
+  the variant by value. The pointee of a reference or slice waits (`laterpointees`)
   until the outermost instantiation being built is done. So an
   instantiation that is still being built is always one that the type at
   hand contains by value, never one that a reference leads back to (§3.4).
@@ -822,7 +820,21 @@ exist. An instantiation whose elements did lead back to it is marked
 `recursive`. Its `flat`, `holdslinear` and `hasframe` depend on types that
 were not finished when its own fields were walked, so it stays `pending`
 until `EndRecursiveBuild` computes them for the whole group, to a fixpoint.
-It is always variable-class, since a variable array is part of it.
+It is always variable-class, since a variable array or a variable-mode enum
+is part of it.
+
+A field may also be of an enum still being built, in variable mode, or of a
+struct or variant that leads to one (`Unfinished`): `ClassOf` answers
+variable for it, which is what it will be, and `ValidateType` refuses it in a
+fixed-mode position or as an element of a fixed or limited array. Once the
+group is built, `ValuesEnd` finds the instances that have a value that ends,
+as the least fixpoint of "each of my fields does, and for an enum, those of
+one variant", where an array does since it can be empty; the rest are errors.
+`HeldDirectly` then marks the variants whose payload reaches their own enum
+other than through an array (`EnumInst::holdsself`), and refuses a resizable
+type on such a cycle. Every such cycle passes through a variant so marked,
+since the errors above leave no cycle of structs alone. `ZeroEnds` tells
+whether the all-zero bytes of a missed `qpoll` are a value of the type.
 
 A question about a type asks the same of its fields' types, and here that
 could go round for ever. `AnyFieldOf` and `EachFieldOf` therefore keep the
@@ -6079,7 +6091,12 @@ Layout details needed for byte/C compatibility (`FixedSize`, `LayoutFields`,
   subtree twice, once for the loop's own step, and a walk of the whole tree
   would take time in its size times its depth. Building one reserves the word
   and patches it once the elements are there (`ReserveBytesWord`,
-  `PatchBytesWord`, `EmitPrefixPatch`).
+  `PatchBytesWord`, `EmitPrefixPatch`). The payload of a variant that
+  `holdsself` has the bytes it takes in front in the same way (`SizeWord`):
+  `OpenVariant` writes the tag and reserves the word, `CloseVariant` patches
+  it, and `PayloadAt` is where the payload starts. As a direct cycle always
+  passes through such a variant, the size of any part of a value is found
+  without following the cycle.
 * **Resizable values** are a header in the owning frame (`gs_rhdr { base,
   len }`) with the elements on a data stack. A frame object is instead the C
   struct of the fixed fields, with the tail's header (or nested frame
@@ -6783,7 +6800,8 @@ Codegen generates these per type, on demand:
   elements, and for variable elements a framing pass that sets an
   element-start bitmap, followed by a link pass. A value of a recursive type
   is checked by a function calling itself (`VerifyPartFn`), which also
-  compares the bytes stored for an array's elements with those they take. It
+  compares the bytes stored for an array's elements, or for a payload, with
+  those they take. It
   refuses an image nested deeper than `MAX_IMAGE_DEPTH` (1000), since the
   image decides how much native stack that takes: 120 to 280 bytes a level for
   a JSON value, and a Windows program's main thread has 1 MB unless it is

@@ -837,7 +837,7 @@ inline void CodeGen::EmitReprefix(FnSpec *sp, const Dst &dd, const string &base,
     L(writepref);
     L(TopW(dd.s), " += ", ms, " - ", oms, ";");
     if (bw)
-        EmitBytesStore(dd.t->arr, cat(base, " + ", ms, " - ", bw),
+        EmitBytesStore(BytesStore(dd.t->arr), cat(base, " + ", ms, " - ", bw),
                        cat(Top(dd.s), " - ", base, " - ", ms));
 }
 
@@ -988,7 +988,6 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
     }
     auto varmode = enumtype->enu->varmode;
     auto ei = EIOf(enumtype);
-    auto ts = TagSize(ei->en);
     string p, copied, sv, tag;
     vector<string> snap(ei->en->variants.size());
     auto scrutinee = [&]() {
@@ -1027,8 +1026,8 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
                     snap[vi] = T();
                     FixedLocal(vt, snap[vi], "{0}");
                     auto tagk = TagConst(ei, (int)vi), vct = CT(vt);
-                    L("if (", tag, " == ", tagk, ") ", snap[vi], " = *(", vct, " *)(", p, " + ", ts,
-                      ");");
+                    L("if (", tag, " == ", tagk, ") ", snap[vi], " = *(", vct, " *)(", p, " + ",
+                      PayloadAt(ei, vi), ");");
                 }
             }
         } else {
@@ -1098,7 +1097,7 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
         auto vt = VariantType(enumtype, (int)vi);
         auto byref = sp->argtypes[pos]->kind == TY_REF;
         string varg;
-        string payload = varmode ? cat("(", byref ? p : copied, " + ", ts, ")") : "";
+        string payload = varmode ? cat("(", byref ? p : copied, " + ", PayloadAt(ei, vi), ")") : "";
         if (byref) {
             if (IsBytesT(vt)) varg = payload;
             else {

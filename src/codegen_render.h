@@ -243,7 +243,6 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
         case TY_ENUM: {
             auto ei = EIOf(t);
             auto varmode = t->enu->varmode;
-            auto ts = TagSize(ei->en);
             string tag;
             if (lv.val) tag = cat(lv.s, ".tag");
             else if (varmode) tag = cat("*(", IntCT(TagStore(ei->en)), " *)(", lv.s, ")");
@@ -261,7 +260,7 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
                         pl.t = vt;
                         pl.s = cat(lv.s, ".u.v_", Sanitize(ei->en->variants[vi].name));
                     } else if (varmode) {
-                        pl = BytesLoc(cat("((", lv.s, ") + ", ts, ")"), vt, lv);
+                        pl = BytesLoc(cat("((", lv.s, ") + ", PayloadAt(ei, vi), ")"), vt, lv);
                     } else {
                         pl = BytesLoc(cat("((uint8_t *)&((", CT(t), " *)(", lv.s, "))->u.v_",
                                           Sanitize(ei->en->variants[vi].name), ")"), vt, lv);

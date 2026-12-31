@@ -501,6 +501,8 @@ struct CodeGen {
 
     IntStorage TagStore(SEnum *en) { return en->variants.size() <= 256 ? IS_U8 : IS_U16; }
     int64_t TagSize(SEnum *en) { return IntSize(TagStore(en)); }
+    int64_t SizeWord(EnumInst *ei, size_t vi);
+    int64_t PayloadAt(EnumInst *ei, size_t vi) { return TagSize(ei->en) + SizeWord(ei, vi); }
 
     // Packed layout of a run of fields: byte offsets aligned with the fields
     // vector (pads get their own offset), plus the total size. Fixed types
@@ -581,7 +583,7 @@ struct CodeGen {
     string SizeFn(TypeExpr *t);
     void EmitSizeWalk(string &b, TypeExpr *t, const string &q);
     void EmitSizeElems(string &b, TypeExpr *elem, const string &q);
-    int64_t MinBytes(TypeExpr *t, bool zero = false);
+    int64_t MinBytes(TypeExpr *t, bool zero = false, bool part = false);
 
     // ------------------------------------------------------------------
     // The verifier from_bytes runs over an untrusted image
@@ -1457,9 +1459,9 @@ struct CodeGen {
     void EmitValStore(const string &stk, TypeExpr *t, const string &x);
     void StoreWhole(const string &p, TypeExpr *t, const string &x);
     bool WholeStore(TypeExpr *t);
-    void EmitLenCheck(IntStorage ls, const string &n);
+    void EmitLenCheck(IntStorage ls, const string &n, const char *what = "array length");
     void EmitLenStore(const string &stk, IntStorage ls, const string &n);
-    void EmitBytesStore(TypeArray *a, const string &at, const string &bytes);
+    void EmitBytesStore(IntStorage bs, const string &at, const string &bytes);
     string ReserveBytesWord(const string &stk, TypeExpr *at, const string &lenlv);
     void PatchBytesWord(const string &word, TypeExpr *at, const string &stk);
     void EmitArrayCount(const string &stk, TypeExpr *at, const string &lenlv, const string &n,
@@ -1514,7 +1516,7 @@ struct CodeGen {
     TypeExpr *AdtFrom(Node *n);
     void GenAdtAdapted(TypeExpr *from, TypeExpr *to, const Dst &d, Line ln,
                        const function<void(const Dst &)> &gen);
-    Dst VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d);
+    Dst VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d, string &word);
     void GenCallAs(Call *c, TypeExpr *t, const Dst &d);
     void GenArrayFromLoc(Loc lv, TypeExpr *et, const string &stk, Line ln,
                          const string &lenlv = "");
@@ -1530,6 +1532,8 @@ struct CodeGen {
     void FixedArrayLitAt(ArrayLit *al, const string &base, bool inroot);
     void StructLitAt(StructLit *sl, const string &base, bool inroot);
     void EmitValStoreTag(const string &stk, IntStorage ts, const string &x);
+    string OpenVariant(const string &stk, EnumInst *ei, int vi);
+    void CloseVariant(const string &word, const string &stk);
     // How many elements an array literal writes: its fill count, which the
     // checker evaluated into an IntLit (§4.2), or its element list's length.
     static int64_t LitCount(ArrayLit *al) {

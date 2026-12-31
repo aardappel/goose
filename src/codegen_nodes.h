@@ -631,7 +631,6 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
     }
     auto varmode = enumtype->enu->varmode;
     auto ei = cg.EIOf(enumtype);
-    auto ts = cg.TagSize(ei->en);
     string p, sv, tag;
     if (varmode || isref) {
         if (cg.IsResz(enumtype)) {
@@ -673,7 +672,7 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
             auto vt = cg.VariantType(enumtype, vi);
             auto bn = cg.LocalName(arm.binder);
             string payload = varmode
-                ? cat("(", p, " + ", ts, ")")
+                ? cat("(", p, " + ", cg.PayloadAt(ei, vi), ")")
                 : (isref ? cat("((uint8_t *)&((", cg.CT(enumtype), " *)", p, ")->u.v_",
                                cg.Sanitize(variant->name), ")")
                          : "");

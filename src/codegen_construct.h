@@ -49,14 +49,14 @@ inline bool CodeGen::WholeStore(TypeExpr *t) {
     return agg && (sz == 2 || sz == 4 || sz == 8);
 }
 
-inline void CodeGen::EmitLenCheck(IntStorage ls, const string &n) {
+inline void CodeGen::EmitLenCheck(IntStorage ls, const string &n, const char *what) {
     if (ls == IS_VARINT || IntSize(ls) == 8) return;
     auto max = (1ull << (IntSize(ls) * 8)) - 1;
     auto literal = !n.empty() && n.size() < 19 && n.find_first_not_of("0123456789") == string::npos;
     if (literal && std::stoull(n) <= max) return;
     MayAbort(srcline, AB_LENGTH);
     L("if ((uint64_t)(", n, ") > ", max,
-      "ull) gs_panic(\"array length exceeds storage range\");");
+      "ull) gs_panic(\"", what, " exceeds storage range\");");
 }
 
 inline void CodeGen::EmitLenStore(const string &stk, IntStorage ls, const string &n) {
@@ -69,13 +69,12 @@ inline void CodeGen::EmitLenStore(const string &stk, IntStorage ls, const string
     }
 }
 
-// Stores the bytes a variable array's elements take where it keeps them
-// (BytesWord).
-inline void CodeGen::EmitBytesStore(TypeArray *a, const string &at, const string &bytes) {
-    auto bs = BytesStore(a);
+// Stores the bytes that a variable array's elements take, or a variant's
+// payload, where the value keeps them (BytesWord, SizeWord).
+inline void CodeGen::EmitBytesStore(IntStorage bs, const string &at, const string &bytes) {
     auto n = T();
     L("int64_t ", n, " = ", bytes, ";");
-    EmitLenCheck(bs, n);
+    EmitLenCheck(bs, n, "size in bytes of a recursive type's values");
     L("*(", IntCT(bs), " *)(", at, ") = (", IntCT(bs), ")", n, ";");
 }
 
@@ -92,7 +91,8 @@ inline string CodeGen::ReserveBytesWord(const string &stk, TypeExpr *at, const s
 
 inline void CodeGen::PatchBytesWord(const string &word, TypeExpr *at, const string &stk) {
     if (word.empty()) return;
-    EmitBytesStore(at->arr, word, cat(Top(stk), " - (", word, " + ", BytesWord(at->arr), ")"));
+    EmitBytesStore(BytesStore(at->arr), word,
+                   cat(Top(stk), " - (", word, " + ", BytesWord(at->arr), ")"));
 }
 
 // The count of an array of type at, n elements long, built at stk's top:
@@ -801,7 +801,9 @@ inline void CodeGen::GenAdtAdapted(TypeExpr *from, TypeExpr *to, const Dst &d, L
     if (to->enu->varmode) {
         assert(d.k == DK_STACK);
         if (from->kind == TY_VARIANT) {
-            gen(VariantBehindTag(from, to, d));
+            string word;
+            gen(VariantBehindTag(from, to, d, word));
+            CloseVariant(word, d.s);
             return;
         }
         // The fixed-mode ADT, whose variants are all fixed-size.
@@ -851,12 +853,13 @@ inline void CodeGen::GenAdtAdapted(TypeExpr *from, TypeExpr *to, const Dst &d, L
 
 // The variant `from` building the variable-mode ADT `to` at d, a stack: the
 // ADT's tag goes in first, and the variant builds behind it where the
-// returned destination says. A resizable-class ADT's tail count is the
-// variant's own, or zero when the variant has no tail.
-inline Dst CodeGen::VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d) {
+// returned destination says, after which the caller closes it (CloseVariant,
+// with `word`). A resizable-class ADT's tail count is the variant's own, or
+// zero when the variant has no tail.
+inline Dst CodeGen::VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d, string &word) {
     assert(d.k == DK_STACK);
     auto ei = EIOf(to);
-    EmitValStoreTag(d.s, TagStore(ei->en), TagConst(ei, ei->en->VariantIndex(from->var->variant)));
+    word = OpenVariant(d.s, ei, ei->en->VariantIndex(from->var->variant));
     auto rz = IsResz(from);
     if (!d.lenlv.empty() && !rz) L(d.lenlv, " = 0;");
     return Dst { DK_STACK, d.s, from, rz ? d.lenlv : "" };
@@ -1028,7 +1031,7 @@ inline void CodeGen::GenVarEnumFromLoc(Loc lv, TypeExpr *et, const string &stk) 
     auto ts = TagStore(ei->en);
     if (lv.t->kind == TY_VARIANT) {
         auto vi = ei->en->VariantIndex(lv.t->var->variant);
-        EmitValStoreTag(stk, ts, TagConst(ei, vi));
+        auto word = OpenVariant(stk, ei, vi);
         if (!lv.val) {
             auto sz = T();
             L("int64_t ", sz, " = ", SizeX(lv.t, lv.s), ";");
@@ -1037,6 +1040,7 @@ inline void CodeGen::GenVarEnumFromLoc(Loc lv, TypeExpr *et, const string &stk) 
         } else {
             EmitValStore(stk, lv.t, lv.s);
         }
+        CloseVariant(word, stk);
         return;
     }
     assert(lv.t->kind == TY_ENUM && !lv.t->enu->varmode);
@@ -1327,6 +1331,24 @@ inline void CodeGen::EmitValStoreTag(const string &stk, IntStorage ts, const str
     Bump(stk, cat(IntSize(ts)));
 }
 
+// What a value of a variable-mode ADT has in front of the payload of its
+// variant vi, which is built at stk's top next: the tag, and the place for
+// the payload's size where the variant stores it (SizeWord), as a pointer
+// for CloseVariant, which puts the size there. Empty for any other variant.
+inline string CodeGen::OpenVariant(const string &stk, EnumInst *ei, int vi) {
+    EmitValStoreTag(stk, TagStore(ei->en), TagConst(ei, vi));
+    auto ws = SizeWord(ei, vi);
+    if (!ws) return {};
+    auto w = T();
+    L("uint8_t *", w, " = ", Top(stk), ";");
+    Bump(stk, cat(ws));
+    return w;
+}
+
+inline void CodeGen::CloseVariant(const string &word, const string &stk) {
+    if (!word.empty()) EmitBytesStore(IS_U32, word, cat(Top(stk), " - (", word, " + 4)"));
+}
+
 // The literal built as `as` where that is given (GenConstruct's retarget),
 // as its own type otherwise.
 inline void CodeGen::GenArrayLit(ArrayLit *al, const string &stk, const string &lenlv,
@@ -1412,12 +1434,13 @@ inline void CodeGen::GenStructLit(StructLit *sl, const string &stk, const string
         assert(et->enu->varmode && sl->variant);
         auto ei = EIOf(et);
         auto vi = ei->en->VariantIndex(sl->variant);
-        EmitValStoreTag(stk, TagStore(ei->en), TagConst(ei, vi));
+        auto word = OpenVariant(stk, ei, vi);
         auto fixed = IsFix(VariantType(et, vi));
         if (!lenlv.empty() && fixed) L(lenlv, " = 0;");
         // A fixed payload keeps its own alignment pads behind a variable-mode tag.
         GenFieldInits(sl, ei->en->variants[vi].fields, ei->vftypes[vi], stk, lenlv, selfbase,
                       fixed ? &VariantLayout(ei, vi) : nullptr);
+        CloseVariant(word, stk);
         return;
     }
     if (et->kind == TY_VARIANT) {

@@ -565,20 +565,19 @@ their references cannot cross worker/queue boundaries; workers may create local
 owners but cannot directly or transitively use root globals (§11.2). Unused root
 globals do not restrict a worker. See Appendix C.2 for the private representation.
 
-No type contains itself by value, either directly or through what it
-contains (fields, payloads in either ADT mode, variant types, the elements
-of a `T[k]` or `T[..k]`, which has all its slots whatever is in them), since
-it would then be part of itself. A type may refer to itself, since a
-reference or a slice is fixed-size whatever it points at: an ADT's payload
-may link to its own ADT or one of its variants, and a type behind a
-reference may contain the type holding the reference
-(`enum List { Nil, Cons { v: i64, next: List? } }`, or `struct A { b: B? }`
-with `struct B { a: A }`).
+**Recursive types.** A type may refer to itself, since a reference or a
+slice is fixed-size whatever it points at: an ADT's payload may link to its
+own ADT or one of its variants, and a type behind a reference may contain
+the type holding the reference (`enum List { Nil, Cons { v: i64, next:
+List? } }`, or `struct A { b: B? }` with `struct B { a: A }`).
 
-**Recursive types.** A type may also hold a `T[]` (or `T[u8]`, `T[varint]`
-and so on) whose elements are of the type itself, or contain it: the array
-may be empty, so the type is not part of itself, but the array's elements
-are.
+A type may also contain itself by value, in two ways, each also by way of
+the other types it contains:
+
+* as the elements of a `T[]` (or `T[u8]`, `T[varint]` and so on), which may
+  be empty;
+* directly, as a field of an ADT's payload that holds the ADT in variable
+  mode, where another variant does not.
 
 ```goose
 struct Member { key: u8[varint], val: Json.. }
@@ -589,22 +588,38 @@ enum Json {
     Arr { kids: Json..[] },
     Obj { members: Member[] },
 }
+enum Expr {
+    Num { v: f64 },
+    Neg { e: Expr.. },
+    Add { l: Expr.., r: Expr.. },
+}
 ```
 
 Such a type is always variable-size. A value of it is a whole tree in one
-run of bytes, each container followed by what it holds in depth-first order,
+run of bytes, each node followed by what it holds in depth-first order,
 with no references and nothing to allocate per node. It is copied, compared,
 printed, and turned into an image and back (§12) as any variable value is.
-Each array of such elements also stores how many bytes they take (Appendix
-C.2), so that going past a value in a `for` takes the same time however much
-is inside it.
+Each array of such elements, and each payload that holds its own ADT
+directly, also stores how many bytes it takes (Appendix C.2), so that going
+past a value, to the next one in a `for` or to the field behind it, takes the
+same time however much is inside it.
+
+Containing itself is an error for a type
+
+* of which no value would ever end: a struct that is always part of itself,
+  or an ADT that each of its variants holds;
+* in a place of one size: a fixed-mode ADT (`l: Expr`), or the elements of a
+  `T[k]` or `T[..k]`, which has all its slots whatever is in them;
+* that would be resizable and holds itself directly: what grows would change
+  the size stored for each payload around it.
 
 The array inside a value is a `T[]`, which has the elements it was built
-with (§4.4): a tree grows only while it is built, at the one place that is
-at the end of its bytes. A recursive function builds one in place by
-returning a `T[>..]` it pushes the results of its own calls into (§7.8), and
-a `T[>..]` that is not itself inside a tree grows as any other, by whole
-subtrees. The fixed-size fields of a value in a tree stay assignable.
+with (§4.4), and a value held directly is as final: a tree grows only while
+it is built, at the one place that is at the end of its bytes. A recursive
+function builds one in place by returning a literal with the results of its
+own calls in it, or a `T[>..]` it pushes them into (§7.8), and a `T[>..]`
+that is not itself inside a tree grows as any other, by whole subtrees. The
+fixed-size fields of a value in a tree stay assignable.
 
 ### 3.5 Algebraic data types
 
@@ -633,7 +648,8 @@ containing declaration:
   copy does not keep self-relative references (`in pool` references copy
   fine).
 * **variable mode** (`x: Shape..`) — size = tag + the actual variant's
-  payload. The class is variable (or resizable, if the stored variant's
+  payload (with that one's size in between where it holds the ADT itself,
+  §3.4). The class is variable (or resizable, if the stored variant's
   payload contains a resizable tail). A variable-mode value may have
   interior references into the payload, but its variant may **never be
   replaced in place**, except by a whole assignment of a resizable ADT
@@ -1505,7 +1521,8 @@ Literal forms usable in any construction context:
   being filled in by generic code (a `sum`'s accumulator, a hash table's
   empty slots). A type that contains a non-optional reference without a
   declared default, an ADT in its variant 0, has no default value, and
-  `default<T>()` for it is a compile error. (The zero value a missed
+  `default<T>()` for it is a compile error. Neither has an ADT whose variant
+  0 holds the ADT itself (§3.4). (The zero value a missed
   `qpoll` or `qget<T>(ms)` yields, §11.2, is all zeros; the two agree
   except where a field declares a non-zero default.) A type that is not fixed-size has a default value too.
   A literal's `..` gives that default value to a field, but `default<T>()`
@@ -5501,7 +5518,8 @@ relative of the Linda tuple-space / coordination style.
 * **Typed queues**: conceptually there is one queue per flat element type.
   `qput(v) -> bool`, `qget<T>() -> T` (blocking), `qpoll<T>() -> T, bool`
   (non-blocking; the bool says whether a value was received; on a miss the
-  value is T's zero value: zeroed scalars, empty arrays, variant 0),
+  value is T's zero value: zeroed scalars, empty arrays, variant 0, which
+  may not hold the ADT itself, §3.4, as such a value would not end),
   `qget<T>(ms: i64) -> T, bool` (like `qpoll`, after waiting at most `ms`
   milliseconds; zero or less does not wait) and `qlimit<T>(n: i64)` select
   the queue by type. Queues are stored outside stack memory
@@ -6143,7 +6161,11 @@ scope entry. No other runtime state exists.
   `u8` for up to 256 variants, otherwise `u16` in the current C backend.
   Fixed mode: tag, then payload area of max size (trailing padding
   uninitialized, never read). ADT variable mode: tag, then the actual
-  variant's payload.
+  variant's payload. A payload with a value of its own ADT in it other than
+  in an array's elements (§3.4) is preceded by the bytes it takes, as a
+  `u32`; building a larger one aborts (§9.3). They belong to the ADT: a value
+  of the variant's own type does not have them, and a reference to the
+  payload leads to what is behind them.
 * varint: §3.6 (ULEB128; zigzag where signed).
 * Reference: one pointer, except the fat form for resizables below.
   Optional: 0 = null. Self-relative: signed offset

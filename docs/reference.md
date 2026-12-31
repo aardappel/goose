@@ -871,12 +871,13 @@ time. Spec §3.3.
 * **Zero-size** values (`T[0]`, `T[..0]`, a variant with no fields) exist
   only as standalone values, never as a field or an element.
 
-No type contains itself by value, directly or through other types. It may
-refer to itself through a reference or a slice, which are fixed-size
-whatever they point at: `enum List { Nil, Cons { v: i64, next: List? } }`
-is fine. It may also hold a `T[]` of itself, which makes it a tree held in
-one run of bytes. Spec §3.4; [Trees in one array](#trees-in-one-array) shows
-how to build one.
+A type may refer to itself through a reference or a slice, which are
+fixed-size whatever they point at: `enum List { Nil, Cons { v: i64, next:
+List? } }`. It may also hold values of itself, which makes it a tree held in
+one run of bytes: a `T[]` of them, or, in an enum's payload, one in variable
+mode as a field (`Neg { e: Expr.. }`). A type without a value that ends, such
+as a struct that is always part of itself, is an error. Spec §3.4;
+[Trees in one array](#trees-in-one-array) shows how to build one.
 
 ### Array literals
 
@@ -1730,7 +1731,8 @@ tried only when no regular overload matches the call. Spec §8.2.
 ### Enums with references
 
 An enum may refer to its own type through a reference, which is what makes
-linked and tree-shaped data in a pool possible. Combined with variable mode
+linked and tree-shaped data in a pool possible. (It may also hold its own type
+by value: [Trees in one array](#trees-in-one-array).) Combined with variable mode
 and the narrow links of [section 11](#11-relative-references), a tree of
 mostly small nodes no longer needs room for its largest variant in every
 node:
@@ -4576,10 +4578,48 @@ do.
 
 ### Trees in one array
 
-A type that holds a `T[]` of itself is a whole tree in one run of bytes, with
+A type that holds values of itself is a whole tree in one run of bytes, with
 each node's children inside it. A recursive function builds it in place: the
 array it returns, or the literal it returns, lies where the caller wants the
 result, so it may recurse while that is half built.
+
+A node with a fixed number of children has them as fields:
+
+```goose
+enum Expr {
+    Num { v: f64 },
+    X,
+    Add { l: Expr.., r: Expr.. },
+    Mul { l: Expr.., r: Expr.. },
+}
+
+recursive fn derive(e: Expr..&) -> Expr.. {
+    match e {
+        Num    => { return Expr.Num { v: 0 }; },
+        X      => { return Expr.Num { v: 1 }; },
+        Add &a => { return Expr.Add { l: derive(a.l), r: derive(a.r) }; },
+        Mul &m => {
+            return Expr.Add {
+                l: Expr.Mul { l: derive(m.l), r: copy(m.r) },
+                r: Expr.Mul { l: copy(m.l), r: derive(m.r) },
+            };
+        },
+    }
+}
+
+fn main() {
+    let e: Expr.. = Expr.Mul { l: Expr.X, r: Expr.Add { l: Expr.X, r: Expr.Num { v: 3 } } };
+    print(e);
+    print(derive(e));
+}
+```
+
+```
+Mul { Expr.X, Add { Expr.X, Num { 3.0 } } }
+Add { Mul { Num { 1.0 }, Add { Expr.X, Num { 3.0 } } }, Mul { Expr.X, Add { Num { 1.0 }, Num { 0.0 } } } }
+```
+
+One with any number of them has an array:
 
 ```goose
 import std;
@@ -4631,7 +4671,8 @@ true
 consequences:
 
 * The children of a node are fixed once the node is built: `kids` is a
-  `T[]`. Fixed-size fields stay assignable, also from the reference `push`
+  `T[]`, and `l` cannot be assigned. Fixed-size fields stay assignable, also
+  from the reference `push`
   returns, so a node's totals can be filled in after its children. To add,
   drop or replace nodes, build the tree again from the old one; `copy` takes
   a whole subtree over at once.
@@ -4641,6 +4682,9 @@ consequences:
   builds before it builds the first child. Where that is only known
   afterwards, as for `a + b` with `a` parsed already, use a pool with links,
   or a node that lists its operands.
+* Some variant must not hold the type, or no value would end. Declare it
+  first if the type needs a default value (`..` in a literal) or goes through
+  `qpoll`, as both use the first variant.
 
 ### The rules in detail
 
