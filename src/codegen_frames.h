@@ -724,6 +724,10 @@ inline bool CodeGen::InConsOf(const string &stk) {
     return false;
 }
 
+inline void CodeGen::ShareConsTop(const string &stk) {
+    for (auto id : loopstack) if (loopcons[id] == stk) uncachedcons.insert(id);
+}
+
 // The lvalue for a stack's top, emitted as a placeholder: which form it
 // takes here depends on the regions, and those are only known once the
 // whole body is. A stack no class caches has one only inside a
@@ -790,9 +794,8 @@ inline void CodeGen::MarkLoopEnd(int id) {
 // grow or shrink that stack while the value is under construction (§3.10,
 // growth during construction), so no other spelling of it moves its top
 // meanwhile, and a call among the fields' initializers syncs it whatever
-// the call reaches. The one other spelling is the channel of a `return from`
-// among them, which has the top written through memory instead
-// (uncachedcons).
+// the call reaches. Where an exit can name the same stack through a
+// reference or a `return from` channel, its top stays in memory (uncachedcons).
 inline int CodeGen::MarkConsBegin(const string &stk) {
     if (!markers || CacheableStk(stk) || InConsOf(stk)) return -1;
     return OpenRegion(stk);
@@ -1211,6 +1214,9 @@ inline void CodeGen::EmitAbandons(const CScope &s, int to, const string &valstk,
         for (auto &h : held)
             if (!own(h) || !own(a.stk)) Append(cond, cond.empty() ? "" : " && ", a.stk, " != ", h);
         if (!cond.empty()) {
+            // The exit may already have written this top through another
+            // name. Flushing a construction's local would overwrite it.
+            ShareConsTop(a.stk);
             L("if (", cond, ") {");
             ind++;
         }
@@ -1226,12 +1232,16 @@ inline void CodeGen::EmitAbandons(const CScope &s, int to, const string &valstk,
 // A named result handed back, by an exit through scope `to`, from inside
 // elements being built for it on its destination stk: they are no part of it.
 inline void CodeGen::AbandonElems(const string &stk, int to) {
-    for (auto i = (size_t)to; i < cscopes.size(); i++)
-        for (auto &a : cscopes[i].abandons)
-            if (a.stk == stk && a.lenlv.empty()) {
-                L(TopW(stk), " = ", a.base, ";");
-                return;
-            }
+    // The push may be through a reference to the result. Restore the
+    // outermost matching base last, before measuring the returned bytes.
+    for (auto i = (int)cscopes.size() - 1; i >= to; i--) {
+        auto &as = cscopes[i].abandons;
+        for (auto it = as.rbegin(); it != as.rend(); ++it) {
+            if (!it->lenlv.empty()) continue;
+            if (it->stk == stk) L(TopW(stk), " = ", it->base, ";");
+            else L("if (", it->stk, " == ", stk, ") ", TopW(stk), " = ", it->base, ";");
+        }
+    }
 }
 
 // Allocates a data stack index; `forlocal` skips the statement scopes

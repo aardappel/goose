@@ -77,6 +77,13 @@ fn parse(text: const u8[:], doc: Json..[>..]&) -> bool {
 
 struct Node { v: i32, kids: Node[] }
 
+// A named variable array keeps its prefix during the recursive call, even
+// where the caller asks for its elements alone.
+recursive fn row(d: i32) -> Node[varint] {
+    let result: Node[varint] = [Node { v: d, kids: if d > 0 { row(d - 1) } else { [] } }];
+    return result;
+}
+
 recursive fn kids(depth: i32, n: i32) -> Node[] {
     var out: Node[>..] = [];
     for i in 0..n { out.push(node(depth - 1, i)); }
@@ -221,4 +228,8 @@ fn main() {
     for i in 0..3 { d.roots.push(node(i as! i32, 5)); d.count++; }
     d.roots.append(kids(1, 2));
     print(d);
+    var rows: Node[>..] = [];
+    rows.append(row(2));
+    rows.append(row(0));
+    print(rows, " ", row(1));
 }

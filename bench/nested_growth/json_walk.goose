@@ -15,7 +15,7 @@ recursive fn walk(v: json::Node&) -> i64 {
         Num n => { return n.v as! i64; },
         Str s => { return s.s.len; },
         Arr => { var n = 5; json::each(v) { k => n += walk(k); }; return n; },
-        Obj => { var n = 7; json::each(v) { m => n += m.key.len + walk(m); }; return n; },
+        Obj o => { var n = 7 + o.count; json::each(v) { m => n += m.key.len + walk(m); }; return n; },
     }
 }
 
@@ -40,14 +40,17 @@ recursive fn without(n: json::Node&, drop: const u8[:]) -> json::Node& {
     c.val = n.val;
     var last: json::Node? = null;
     var k = n.first;
+    var count = 0;
     while k {
         if k.key != drop {
             let kept .= without(k, drop);
             if last { last.next .= kept; } else { c.first .= kept; }
             last .= kept;
+            count++;
         }
         k .= k.next;
     }
+    match n.val { Obj => { c.val = json::Value.Obj { count }; }, _ => {} }
     return c;
 }
 
@@ -55,4 +58,5 @@ fn linked_phases(root: json::Node&) {
     phase("walk", REPS) { r => walk(root) + r - r };
     phase("lookup", REPS) { r => lookup(root) + r - r };
     phase("filter", REPS) { r => less = []; without(root, "address"); 1 };
+    print("check filter ", walk(less[0]));
 }

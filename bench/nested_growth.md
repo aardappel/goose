@@ -43,10 +43,10 @@ above 1, the nested form is the faster or smaller one.
 | | bytes | 16.33 MB | 2.93 | std 2.93 | | | |
 | `sexp` | parse | 78.0 ms | 1.08 | | 85.8 ms | 1.01 | |
 | | walk | 51.0 ms | 1.26 | | 56.3 ms | 1.19 | |
-| | bytes | 60.31 MB | 1.34 | | | | |
+| | bytes | 51.72 MB | 1.56 | | | | |
 | `expr` | parse | 36.1 ms | 1.02 | | 41.1 ms | 0.95 | |
 | | evaluate | 32.4 ms | 1.00 | | 30.2 ms | 0.97 | |
-| | bytes | 43.34 MB | 0.91 | | | | |
+| | bytes | 32.88 MB | 1.20 | | | | |
 | `calc` | parse | 7.87 ms | 1.05 | direct 1.01 | | | |
 | | evaluate | 12.4 ms | 1.13 | direct 1.03 | | | |
 | | derive | 17.4 ms | 1.72 | direct 0.90 | | | |
@@ -61,6 +61,12 @@ above 1, the nested form is the faster or smaller one.
 | `trees` | build | 1.02 ms | 1.47 | direct 0.96 | 1.07 ms | 1.45 | |
 | | walk | 2.07 ms | 0.62 | direct 0.62 | 2.04 ms | 0.67 | |
 | | bytes | 10.49 MB | 1.60 | direct 0.60 | | | |
+
+The sizes use the current layout. The timings for `sexp` and `expr` used
+eight bytes for the subtree size following each varint count. That size
+now occupies four bytes.
+The JSON walk and filter timings predate including object counts in the
+checksum and updating them in the filtered copy.
 
 The direct forms and all of `calc` were timed with clang only, as the median of
 three processes, on a machine with other work going on. Runs of one program
@@ -78,7 +84,7 @@ differed by up to 30% there, so only the large differences in those say anything
   source that gains.
 * **Rewriting** a tree into another (`derive`) is where the linked form does worst:
   it copies a subtree that stays node by node, and the others in one piece.
-* **Size** is a fifth to two thirds less, except in `expr`. Its linked form has
+* **Size** drops by 17% in `expr` and up to 66% in `json`. The linked `expr` has
   a node for each operator, while the nested one has a level of nesting for each
   level of precedence, which a lone operand is wrapped in too.
   The linked JSON nodes are `json::Node`, 48 bytes each, whose strings are slices

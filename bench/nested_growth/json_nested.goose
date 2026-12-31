@@ -68,7 +68,7 @@ recursive fn walk(v: Val..&) -> i64 {
         Num n => { return n.v as! i64; },
         Str &s => { return s.s.len; },
         Arr &a => { var n = 5; for k in a.kids { n += walk(k); } return n; },
-        Obj &o => { var n = 7; for m in o.members { n += m.key.len + walk(m.val); } return n; },
+        Obj &o => { var n = 7 + o.members.len; for m in o.members { n += m.key.len + walk(m.val); } return n; },
     }
 }
 
@@ -149,6 +149,8 @@ fn main() {
             less.push(without(v, "address"));
             less.len
         };
+        let filtered = without(v, "address");
+        print("check filter ", walk(filtered));
         print("bytes ", size(v), " 0");
     }
 }

@@ -173,13 +173,12 @@ inline bool CodeGen::HoldsFatRefIn(TypeExpr *t, set<const void *> &open) {
     }
 }
 
-// Whether t's values hold values of type t, in the elements of an array
-// (§3.4).
+// Whether t's values can hold values of type t (§3.4).
 inline bool CodeGen::IsRecursive(TypeExpr *t) {
     switch (t->kind) {
         case TY_STRUCT: return SI(t)->recursive;
         case TY_ENUM: return EIOf(t)->recursive;
-        case TY_VARIANT: return EIVar(t)->recursive;
+        case TY_VARIANT: return FieldRuns(t).front().recursivevariant;
         default: return false;
     }
 }
@@ -205,7 +204,7 @@ inline int64_t CodeGen::SizeWord(EnumInst *ei, size_t vi) {
 }
 
 inline IntStorage CodeGen::BytesStore(TypeArray *a) {
-    return IntSize(LenStore(a)) == 8 ? IS_U64 : IS_U32;
+    return LenStore(a) == IS_U64 ? IS_U64 : IS_U32;
 }
 
 // The stored length-field type of an array (A_VAR: declared or u32
@@ -870,6 +869,7 @@ inline void CodeGen::EmitSizeWalk(string &b, TypeExpr *t, const string &q) {
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
                 auto vt = VariantType(t, (int)vi);
                 auto size = table && IsFix(vt) ? ts + FixedSize(vt) : 0;
+                if (size > INT32_MAX) size = 0;   // Step past it in the switch.
                 fixed += size > 0;
                 Append(sizes, vi ? ", " : "", size);
                 if (size) continue;

@@ -55,6 +55,9 @@ inline const VarDef *CodeGen::OpenIbNrvo(InlineBlock *ib, const Dst &d) {
         nd.prefix = true;
         nd.at = at->arr;
     }
+    // The inlined body may push through a reference to its named result.
+    // Both that reference and the enclosing literal need the same top.
+    ShareConsTop(d.s);
     nrvo[vd] = nd;
     return vd;
 }
@@ -428,13 +431,13 @@ inline string CodeGen::EnsureEr(FnSpec *sp) {
     auto rt = sp->rets.size() == 1 ? sp->rets[0] : nullptr;
     auto ok = rt && rt->kind == TY_ARRAY && rt->arr->akind == A_VAR && sp->body &&
               !fromids.count(sp);
-    // A named variable array holding self-relative references cannot be
-    // copied into the run (DetectNrvo): the caller takes the value form,
-    // built in place, and slides its prefix out, which moves every link
-    // together with what it points at.
+    // A named variable array in the twin needs a separate stack until it
+    // is copied into the run (DetectNrvo). A recursive call cannot keep
+    // such a stack, and a copy cannot keep self-relative links. The caller
+    // takes the value form and slides its prefix out in place.
     if (ok)
         if (auto vd = NamedResult(sp->body, sp->sf, 1, 0);
-            vd && vd->type && !IsResz(vd->type) && HasSelfRelRef(vd->type))
+            vd && vd->type && !IsResz(vd->type) && (sp->incycle || HasSelfRelRef(vd->type)))
             ok = false;
     if (!ok) return ernames[sp] = "";
     auto name = Unique(cat(sinfo[sp].cname, "_er"));

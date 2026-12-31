@@ -68,17 +68,23 @@ def main():
             run([exe, "build", "-o", bins[v], *(["--cc", args.cc] if args.cc else []),
                  out / f"{work}_{v}.goose"])
         rows = {v: {} for v in variants}
-        checks = {}
+        checks = None
         for _ in range(args.samples):
             for v in variants:
+                result = {}
                 for line in run([bins[v]]).split("\n"):
                     if not line.strip():
                         continue
                     phase, value, check = line.split()
-                    rows[v].setdefault(phase, []).append(int(value))
-                    if checks.setdefault((phase, check if phase != "bytes" else ""), check) \
-                            != check or len({c for (p, c) in checks if p == phase}) > 1:
-                        raise SystemExit(f"{work}: {v} computes {check} in {phase}")
+                    if phase == "check":
+                        phase = f"check {value}"
+                    else:
+                        rows[v].setdefault(phase, []).append(int(value))
+                    result[phase] = check
+                if checks is None:
+                    checks = result
+                elif result != checks:
+                    raise SystemExit(f"{work}: {v} computes {result}, expected {checks}")
         base = {p: statistics.median(ts) for p, ts in rows["nested"].items()}
         print(f"{work:<8}" + "".join(f"{p:>22}" for p in base))
         for v in variants:

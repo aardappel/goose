@@ -2331,6 +2331,8 @@ struct FieldRun {
     // Of a type whose fields may lead back to it by value (§3.4): a walk
     // enters the run once (RecursiveWalk).
     bool recursive = false;
+    // A variant type may hold itself even where it never holds the whole enum.
+    bool recursivevariant = false;
 };
 
 // A struct type with concrete generic arguments: substituted field types plus
@@ -2426,8 +2428,8 @@ struct EnumInst {
     vector<uint8_t> holdsself;
     bool pending = false;                 // As StructInst::pending.
     bool failed = false;                  // As StructInst::failed.
-    // Per variant while the instance is being built, whether its payload's
-    // fields were validated, or are being.
+    // Per variant while the instance is being built: 1 while its payload's
+    // fields are being validated, 2 once they are.
     vector<uint8_t> vbuilt;
 };
 

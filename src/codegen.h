@@ -1072,11 +1072,12 @@ struct CodeGen {
     // Region -> "" for a loop, BLOCKREGION for a block, the stack for a
     // construction.
     vector<string> loopcons;
-    // The constructions a `return from` leaves (GenFromReturn): their stack may
-    // be its channel's, so its top stays in memory.
+    // Constructions whose stack an exit or an inlined builder may name
+    // another way: the top stays in memory.
     set<int> uncachedcons;
     static constexpr const char *BLOCKREGION = "{";
     bool InConsOf(const string &stk);
+    void ShareConsTop(const string &stk);
     int OpenRegion(const string &cons);
     int MarkLoopBegin();
     int MarkBlockBegin();

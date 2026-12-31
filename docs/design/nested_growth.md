@@ -61,8 +61,8 @@ references, which is how Goose programs held trees before.
   previous one, and hands back a reference. The programs are about as long
   either way, but there is nothing in the nested ones to link wrongly.
 * **Memory.** No links, no padding of small variants to the size of large ones,
-  and strings inside their node. That took a fifth to two thirds off all of the
-  trees but one (section 2).
+  and strings inside their node. The nested trees used 17% to 66% less space
+  than their linked forms across the seven programs.
 * **A tree is a value.** It is copied by one `memcpy`, compared, printed, saved
   with `to_bytes`, verified by `from_bytes`, and sent to a worker, with no code
   of its own and no relocation. A pool of links needs a base to be relative to.
@@ -93,9 +93,9 @@ ways, depending on the shape (section 2).
   `a + b`, the parser finds out that `a` is a left operand only after it has
   built it. The expression parser had to give each precedence level a list of
   terms instead. That shape follows the grammar and evaluates as fast, but every
-  lone operand is wrapped in a node per level, which made this the one tree that
-  takes more memory than its linked form. The same goes for anything
-  built bottom up, such as merging the two lightest trees in Huffman coding, and
+  lone operand is wrapped in a node per level. This tree saves the least
+  space (17%). The order of construction also matters for anything built
+  bottom up, such as merging the two lightest trees in Huffman coding, and
   for a rewrite that has to see its rewritten children first, such as folding
   constants.
 * **A finished node is finished.** Children are never added, removed or

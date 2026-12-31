@@ -31,6 +31,28 @@ fn withloop() -> Node[>..] {
 fn append2(out: i32[>..]&) {
     for i in 0..5 { out.append([1, 2, { if i == 1 { continue; } i as i32 }]); }
 }
+// The reference and the return destination share a stack. Only completed
+// elements contribute to its size, including the size in a packed prefix.
+struct Run { xs: Node[varint], after: i32 }
+fn byalias(d: i64) -> Node[>..] {
+    var out: Node[>..] = [Node { v: 4, kids: [] }];
+    var dest .= out;
+    dest.push(Node { v: 9, kids: {
+        if d == 0 { return out; }
+        if d == 1 { return [Node { v: 5, kids: [6] }]; }
+        []
+    } });
+    return out;
+}
+fn packed(d: i64) -> Node[varint] {
+    var out: Node[>..] = [Node { v: 7, kids: [] }];
+    var dest .= out;
+    dest.append([Node { v: 8, kids: [] }, Node { v: 9, kids: {
+        if d == 0 { return out; }
+        []
+    } }]);
+    return out;
+}
 fn main() {
     local();
     var o: Node[>..] = [];
@@ -40,6 +62,13 @@ fn main() {
     var a: i32[>..] = [];
     append2(a);
     print("append ", a);
+    for i in 3 {
+        var xs: Node[>..] = [];
+        xs.append(byalias(i));
+        xs.push(Node { v: 0, kids: [] });
+        let r = Run { xs: packed(i), after: 11 };
+        print(xs, " ", r.after, " ", r.xs.len);
+    }
     tail2();
 }
 fn far(d: i32) -> i32[>..] {

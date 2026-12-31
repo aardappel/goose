@@ -2618,10 +2618,9 @@ inline void TypeCheck::ResultLocals(FnSpec *spec, Frame &f) {
         for (size_t j = 0; j < spec->rets.size() && !inplace; j++) {
             auto rt = spec->rets[j], t = h.v->type;
             if (ClassOf(rt) == SC_FIXED) continue;
-            auto runs = IsArrayKind(rt, A_VAR);
-            if (runs ? t->kind != TY_ARRAY || ClassOf(t) != SC_RESIZABLE ||
-                           !TypeEq(t->arr->sub, rt->arr->sub)
-                     : !TypeEq(t, rt)) continue;
+            auto run = IsArrayKind(rt, A_VAR) && t->kind == TY_ARRAY &&
+                       ClassOf(t) == SC_RESIZABLE && TypeEq(t->arr->sub, rt->arr->sub);
+            if (!run && !TypeEq(t, rt)) continue;
             NamedResultStop ns;
             inplace = goose::NamedResultOf(spec->body, spec->sf, spec->rets.size(), j, &ns) == h.v;
             if (ns.local == h.v) why = ns.why;

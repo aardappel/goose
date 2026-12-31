@@ -1033,7 +1033,10 @@ array/pool* as the location storing it.
 * Because they are position-independent, structures linked by self-relative
   references can be serialized or mapped directly: `to_bytes(a)` writes an
   array's image out, `bytes_of(a)` views it without copying, and
-  `from_bytes<T[>..]>(bytes)` verifies one back in (§12).
+  `from_bytes<T[>..]>(bytes)` verifies one back in (§12). Only links to
+  outer elements and their tagged payloads round-trip. A tree with nullable
+  links to nested parents can store those links as null and set them
+  after reading the tree.
   Without verification, the arriving bytes
   would be the one place where a reference could enter the program
   unproven (§9.4). Verification is also why a `bytes_of` view is never
@@ -5518,8 +5521,9 @@ relative of the Linda tuple-space / coordination style.
 * **Typed queues**: conceptually there is one queue per flat element type.
   `qput(v) -> bool`, `qget<T>() -> T` (blocking), `qpoll<T>() -> T, bool`
   (non-blocking; the bool says whether a value was received; on a miss the
-  value is T's zero value: zeroed scalars, empty arrays, variant 0, which
-  may not hold the ADT itself, §3.4, as such a value would not end),
+  value is T's zero value, with zeroed scalars, empty variable arrays and
+  variant 0 of each ADT reached. Each such ADT must have a first variant
+  and that variant must not hold the ADT itself directly, §3.4),
   `qget<T>(ms: i64) -> T, bool` (like `qpoll`, after waiting at most `ms`
   milliseconds; zero or less does not wait) and `qlimit<T>(n: i64)` select
   the queue by type. Queues are stored outside stack memory
@@ -6149,9 +6153,11 @@ scope entry. No other runtime state exists.
   own takes that byte only as a value of its own, and takes no byte behind
   its ADT's tag (§3.4).
 * `T[]` family: length field (of the declared storage type) then elements.
-  Where the elements are of a type that contains such arrays of itself
-  (§3.4), or are arrays of one, the length is followed by the bytes the
-  elements take, as a `u32` (a `u64` for a `T[u64]`), and then the elements.
+  Where the elements are of a recursive type (§3.4), or are arrays of one,
+  the length is followed by the number of bytes the elements take, as a
+  `u32` (a `u64` for a `T[u64]`), and then the elements.
+  A variant type is recursive if its own fields can lead back to that
+  variant, independently of the other variants of the ADT.
   Building one whose elements take more aborts, as a length out of range
   does (§9.3).
 * `T[..k]`: length field (smallest unsigned type fitting `k`), then `k`
@@ -6251,9 +6257,9 @@ count is that header's `len`, so its tail cannot be referenced either.
   specialization or a hidden argument, as is the destination request's kind
   (one value vs element run, §7.3). The callee writes data at the
   destination's top and returns the outermost metadata (lengths/counts) in
-  registers; in the element-run form it emits only raw elements. Because
-  in-flight return data carries no inline header above the caller's live
-  data, `v.append(f())` is always contiguous.
+  registers. In the element-run form it emits only raw elements. When
+  `v.append(f())` receives a packed array in value form, the caller slides
+  the elements over its prefix (§4.3). Either way the result is contiguous.
 * Hidden arguments follow the declared arguments in this order: free-variable
   references (§7.5), then destination/target stack identities. The `return from`
   discriminant is a single thread-local int, not a signature argument: 0 means

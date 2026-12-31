@@ -154,7 +154,8 @@ inline void CodeGen::MapType(TypeExpr *t) {
         for (size_t v = 0; v < vs.size(); v++) {
             s += v ? ",\n        { \"name\": " : "\n        { \"name\": ";
             JsonQuote(s, vs[v].name);
-            Append(s, ", \"tag\": ", v, SizeWord(ei, v) ? ", \"sized\": true" : "", ", ");
+            Append(s, ", \"tag\": ", v, SizeWord(ei, v) ? ", \"sized\": true" : "",
+                   ei->runs[v].recursivevariant ? ", \"recursive\": true" : "", ", ");
             fields(vs[v].fields, v < ei->vftypes.size() ? ei->vftypes[v] : vector<TypeExpr *>());
             s += " }";
         }

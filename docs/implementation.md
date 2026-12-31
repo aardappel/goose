@@ -821,7 +821,10 @@ exist. An instantiation whose elements did lead back to it is marked
 were not finished when its own fields were walked, so it stays `pending`
 until `EndRecursiveBuild` computes them for the whole group, to a fixpoint.
 It is always variable-class, since a variable array or a variable-mode enum
-is part of it.
+is part of it. A variant can hold itself without ever holding its whole
+enum, and a leaf of a recursive enum need never hold itself.
+`FieldRun::recursivevariant` records that distinction for the variant's
+own layout and walkers.
 
 A field may also be of an enum still being built, in variable mode, or of a
 struct or variant that leads to one (`Unfinished`): `ClassOf` answers
@@ -6344,8 +6347,9 @@ results: `EnsureEr` compiles a second, `_er` twin of the callee that emits
 raw elements plus a count, so that `v.append(f())` is contiguous. The twin
 builds a resizable named result in the run itself (`DetectNrvo`), and copies
 a variable-array one into it on return. A callee without a twin (a builtin,
-a dispatch, a `return from` target, or one whose named variable array holds
-self-relative references, which a copy cannot take) delivers the value form,
+a dispatch, a `return from` target, or one whose named variable array must
+stay in place because it holds self-relative references or the function
+is in a recursive cycle) delivers the value form,
 and the receiver slides the length prefix out with one `memmove`
 (`EmitSlidePrefix`); an inlined body does the same for such a named result. A `T[]` result that ends up in a slot of
 another length storage is re-prefixed afterwards (`EmitReprefix`). A
@@ -6557,7 +6561,10 @@ a destination the exit hands that value, a named result say, which the value
 leaves behind (§7.3), so it is left as it is. A return of the named result
 itself from inside an element being built for it keeps the array and drops
 only that element (`AbandonElems`, which looks no further out than the scope
-the return ends in). The stacks such a value may be
+the return ends in). A push through a reference can use the same destination
+under another name. The return compares the stacks at run time, and an
+enclosing construction shares its top in memory with an inlined builder
+(`ShareConsTop`). The stacks such a value may be
 on are the one the exit's value was landed on and, where the exit leaves the
 function, its destinations and the channels of the `return from` targets a
 propagation may be headed for (`gs_fdst_*`). The array's stack is compared
@@ -6774,12 +6781,13 @@ gives it rather than reading past the image.
 Codegen generates these per type, on demand:
 
 * `gs_size_<T>`: the byte size of a dynamic value. For a recursive ADT, the
-  sizes of its fixed-size variants come from a table by tag, and a `switch`
-  handles only the others, with one case for those that walk alike. A walk
-  over a tree calls itself between an element and the step past it, so the C
-  compiler cannot thread the step's jump with the one its `match` made, as it
-  does in a plain loop. The table takes 3 to 40% off a full walk of a JSON
-  document, the more so the better its variants can be predicted. In a plain
+  sizes of its fixed-size variants that fit an `int32_t` come from a table
+  by tag. A `switch` handles the others, with one case for those that walk
+  alike. A walk over a tree calls itself between an element and the step
+  past it, so the C compiler cannot thread the step's jump with the one
+  its `match` made, as it does in a plain loop. The table takes 3 to 40%
+  off a full walk of a JSON document, the more so the better its variants
+  can be predicted. In a plain
   loop over other ADTs it cost a tenth instead (`bench/goose/records_var.goose`), so those keep the `switch`.
 * `gs_eq_<T>`: structural equality. It is a `memcmp` for gap-free fixed
   types of more than four scalars, and for canonical-encoding bytes values

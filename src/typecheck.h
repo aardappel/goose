@@ -1732,7 +1732,7 @@ struct TypeCheck {
     void EndTypeBuild();
     void EndRecursiveBuild();
     bool Unfinished(TypeExpr *t);
-    bool ZeroEnds(TypeExpr *t);
+    bool ZeroEnds(TypeExpr *t, string &why);
     void ValuesEnd();
     void HeldDirectly();
     void ValidatePointee(TypeExpr *t, Line l);

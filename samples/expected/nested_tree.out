@@ -29,5 +29,5 @@ goose/ 82652
     expected/ 12
       a.out 12
     a.goose 340
-269 bytes, read back: true
+225 bytes, read back: true
 error on line 3, 0 entries

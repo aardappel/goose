@@ -15,3 +15,4 @@ x end [3, 3] [0, 7] [3, 3] [0, 7]
 [Node { 2, [Node { 1, [] }] }, Node { 2, [Node { 1, [] }] }] true [2, 101, 100, -2, 101, 100, -2]
 T<i64> { 1, [T<i64> { 1, [T<i64> { 1, [] }] }] } T<u8> { 97, [T<u8> { 97, [] }] }
 Doc { "hello", 3, [Node { 5, [] }, Node { 5, [Node { 0, [] }, Node { 1, [] }] }, Node { 5, [Node { 0, [Node { 0, [] }, Node { 1, [] }] }, Node { 1, [Node { 0, [] }, Node { 1, [] }] }] }, Node { 0, [] }, Node { 1, [] }] }
+[Node { 2, [Node { 1, [Node { 0, [] }] }] }, Node { 0, [] }] [Node { 1, [Node { 0, [] }] }]

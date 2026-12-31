@@ -636,9 +636,9 @@ inline void CodeGen::DetectNrvo(FnSpec *sp, bool er) {
             // A resizable local's elements are such a run already, its
             // header apart, so it lives at the destination. A variable array
             // carries its length prefix in front of its elements, and is
-            // copied into the run on return (§7.3), unless it holds
-            // self-relative references, which only the value form, with the
-            // prefix slid out after, keeps in place (EnsureEr).
+            // copied into the run on return (§7.3). Where that needs a
+            // stack or a copy the function cannot have, EnsureEr leaves
+            // the value form as its only one.
             auto ct = ok ? cand->type : nullptr;
             if (ct && IsResz(ct) && ct->kind == TY_ARRAY &&
                 TEq(ct->arr->sub, sp->rets[0]->arr->sub)) {

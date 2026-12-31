@@ -259,7 +259,7 @@ inline void TypeCheck::CheckResizableSelfRel(EnumInst *inst) {
 // type by value (ValidateType).
 inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
     if (inst->vbuilt[vi]) return;
-    inst->vbuilt[vi] = true;
+    inst->vbuilt[vi] = 1;
     auto en = inst->en;
     auto &v = en->variants[vi];
     auto lastreal = LastRealField(v.fields);
@@ -281,6 +281,7 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
         }
         if (c != SC_FIXED) inst->allfixed = false;
     }
+    inst->vbuilt[vi] = 2;
 }
 
 // What an enum holds by field i of its variant vi: no linear value, and
@@ -345,6 +346,10 @@ inline bool TypeCheck::MayRecurse(TypeExpr *t) {
 // Whether t is an instance whose fields are still being validated, which only
 // a type it holds by value asks.
 inline bool TypeCheck::Unfinished(TypeExpr *t) {
+    if (t->kind == TY_VARIANT) {
+        auto inst = GetEnumInst(t->var->adt);
+        return inst->vbuilt[inst->en->VariantIndex(t->var->variant)] == 1;
+    }
     if (t->kind == TY_STRUCT) {
         auto inst = GetStructInst(t);
         return !inst->validated && !inst->st->stateof;
@@ -446,12 +451,23 @@ inline void TypeCheck::HeldDirectly() {
 // Whether bytes all zero are a value of the flat type t: every ADT in it is
 // at its first variant, which must not be one that holds the ADT itself, as
 // that one stores the size of what it holds.
-inline bool TypeCheck::ZeroEnds(TypeExpr *t) {
-    if (t->kind == TY_ARRAY) return t->arr->akind != A_FIXED || ZeroEnds(t->arr->sub);
+inline bool TypeCheck::ZeroEnds(TypeExpr *t, string &why) {
+    if (t->kind == TY_ARRAY)
+        return t->arr->akind != A_FIXED || !ArraySize(t->arr) || ZeroEnds(t->arr->sub, why);
     if (t->kind != TY_STRUCT && t->kind != TY_ENUM && t->kind != TY_VARIANT) return true;
-    if (t->kind == TY_ENUM)
-        if (auto ei = GetEnumInst(t); !ei->holdsself.empty() && ei->holdsself[0]) return false;
-    for (auto ft : *FieldRuns(t).front().ftypes) if (ft && !ZeroEnds(ft)) return false;
+    if (t->kind == TY_ENUM) {
+        auto ei = GetEnumInst(t);
+        if (ei->runs.empty()) {
+            why = cat(TypeStr(t), " has no variants");
+            return false;
+        }
+        if (!ei->holdsself.empty() && ei->holdsself[0]) {
+            why = cat("the first variant of ", TypeStr(t),
+                      " holds the enum itself, so declare another one first");
+            return false;
+        }
+    }
+    for (auto ft : *FieldRuns(t).front().ftypes) if (ft && !ZeroEnds(ft, why)) return false;
     return true;
 }
 
@@ -477,17 +493,24 @@ inline void TypeCheck::EndRecursiveBuild() {
     }
     ValuesEnd();
     HeldDirectly();
-    // A value of type t holds one of the instance x's.
+    // The target is a struct or enum instance, or the run of a particular
+    // variant. A whole enum can hold any one of its variants.
     function<bool(TypeExpr *, const void *)> holds = [&](TypeExpr *t, const void *x) {
         if (t->kind == TY_ARRAY) return holds(t->arr->sub, x);
         if (t->kind == TY_STRUCT && GetStructInst(t) == x) return true;
         if (t->kind == TY_ENUM && GetEnumInst(t) == x) return true;
+        if (t->kind == TY_VARIANT || t->kind == TY_ENUM)
+            for (auto &run : FieldRuns(t)) if (&run == x) return true;
         return AnyField(t, [&](TypeExpr *ft) { return holds(ft, x); });
     };
     for (auto si : recursing.structs)
         si->recursive = AnyFieldOf(RunsOf(si), [&](TypeExpr *ft) { return holds(ft, si); });
-    for (auto ei : recursing.enums)
+    for (auto ei : recursing.enums) {
         ei->recursive = AnyFieldOf(RunsOf(ei), [&](TypeExpr *ft) { return holds(ft, ei); });
+        for (auto &run : ei->runs)
+            run.recursivevariant = AnyFieldOf({ &run, 1 },
+                                               [&](TypeExpr *ft) { return holds(ft, &run); });
+    }
     for (auto changed = true; changed;) {
         changed = false;
         auto collect = [&](auto inst, bool &linear) {
@@ -1087,7 +1110,10 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
                 Error(l, cat("enum ", t->enu->en->name, " has non-fixed-size payloads and "
                              "can only be used in variable mode (",
                              t->enu->en->name, "..)"));
-            if (inst->validated && !t->enu->varmode && inst->selfrel)
+            // A fixed-mode payload is complete even if the group is still
+            // collecting its field facts (EndRecursiveBuild).
+            if (inst->validated && !t->enu->varmode &&
+                (inst->pending ? HasRelRefT(t) : inst->selfrel))
                 Error(l, cat("enum ", t->enu->en->name, " has payloads holding self-relative "
                              "references, which a copy does not keep (§3.9), and a fixed-mode ",
                              t->enu->en->name, " binds its payloads only by value (§3.5): use "
@@ -1133,6 +1159,7 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
                 };
                 if (auto x = open(t->arr->sub))
                     Error(l, cat(x->kind == TY_STRUCT ? cat("struct ", x->struc->st->name)
+                               : x->kind == TY_VARIANT ? cat("variant ", TypeStr(x))
                                                       : cat("enum ", x->enu->en->name),
                                  " contains itself by value: the slots of ", TypeStr(t),
                                  " are all there, whatever is in them; use ",
