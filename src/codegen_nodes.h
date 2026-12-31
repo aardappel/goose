@@ -781,7 +781,7 @@ inline void InlineBlock::CgAny(CodeGen &cg, const Dst &d) {
             auto base = cg.T();
             cg.L("uint8_t *", base, " = ", cg.Top(d.s), ";");
             EmitBody(cg, Dst { DK_STACK, d.s, rt });
-            cg.EmitSlidePrefix(base, cg.LenStore(rt->arr), d.s, d.lenlv);
+            cg.EmitSlidePrefix(base, rt->arr, d.s, d.lenlv);
             return;
         }
     }

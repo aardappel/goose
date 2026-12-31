@@ -874,7 +874,9 @@ time. Spec §3.3.
 No type contains itself by value, directly or through other types. It may
 refer to itself through a reference or a slice, which are fixed-size
 whatever they point at: `enum List { Nil, Cons { v: i64, next: List? } }`
-is fine. Spec §3.4.
+is fine. It may also hold a `T[]` of itself, which makes it a tree held in
+one run of bytes. Spec §3.4; [Trees in one array](#trees-in-one-array) shows
+how to build one.
 
 ### Array literals
 
@@ -4572,8 +4574,80 @@ the recursive functions *nested* inside the driver, where they reach the
 tables as free variables with no struct at all, as the samples' parsers
 do.
 
+### Trees in one array
+
+A type that holds a `T[]` of itself is a whole tree in one run of bytes, with
+each node's children inside it. A recursive function builds it in place: the
+array it returns, or the literal it returns, lies where the caller wants the
+result, so it may recurse while that is half built.
+
+```goose
+import std;
+
+enum Json {
+    Null,
+    Num { v: f64 },
+    Str { s: u8[varint] },
+    Arr { kids: Json..[] },
+}
+
+recursive fn nest(depth: i64) -> Json.. {
+    if depth == 0 { return Json.Str { s: "leaf" }; }
+    return Json.Arr { kids: build<Json..>() { out =>
+        out.push(Json.Num { v: depth });
+        out.push(nest(depth - 1));
+    } };
+}
+
+recursive fn leaves(j: Json..&) -> i64 {
+    match j {
+        Arr &a => {
+            var n = 0;
+            for k in a.kids { n += leaves(k); }
+            return n;
+        },
+        _ => { return 1; },
+    }
+}
+
+fn main() {
+    var docs: Json..[>..] = [];
+    docs.push(nest(2));
+    docs.push(Json.Null);
+    for d in docs { print(leaves(d), " ", d); }
+    let back, ok = from_bytes<Json..[>..]>(docs.to_bytes());
+    print(ok && back == docs);
+}
+```
+
+```
+3 Arr { [Num { 2.0 }, Arr { [Num { 1.0 }, Str { "leaf" }] }] }
+1 Json.Null
+true
+```
+
+`build` (std) returns the array its block fills; a function with a
+`var out: T[>..] = [];` that it pushes to and returns does the same. Some
+consequences:
+
+* The children of a node are fixed once the node is built: `kids` is a
+  `T[]`. Fixed-size fields stay assignable, also from the reference `push`
+  returns, so a node's totals can be filled in after its children. To add,
+  drop or replace nodes, build the tree again from the old one; `copy` takes
+  a whole subtree over at once.
+* Nodes have no index, and there are no links between them: get to one with
+  `for`. Passing over a node takes the same time however much is inside it.
+* A node comes before its children, so the function must know which node it
+  builds before it builds the first child. Where that is only known
+  afterwards, as for `a + b` with `a` parsed already, use a pool with links,
+  or a node that lists its operands.
+
 ### The rules in detail
 
+* **Locals.** At a call into the cycle, the only non-fixed local in scope is
+  the one that every `return` hands back. The recursive call's own
+  non-fixed result goes into that local, into the literal being returned, or
+  into storage from outside the cycle.
 * **Signatures.** No result type is inferred across a cycle, and none may
   be inferred as a reference.
 * **Parameters.** No function in a cycle has a by-value non-fixed

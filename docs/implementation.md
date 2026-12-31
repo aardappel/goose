@@ -797,7 +797,8 @@ validate them, and compute the derived properties every later pass reads:
   itself a frame object. This is the shape that codegen keeps in the frame
   as a C struct, with the tail's header last. A root owner is not a frame object;
 * `validated`, which is false while the instantiation is being built and so
-  detects a struct or enum that contains itself by value, and per variant
+  detects a struct or enum that contains itself by value other than as the
+  elements of a variable array, and per variant
   `vbuilt`, which does the same for a variant type held by value in a
   payload of its own enum (`BuildVariant` validates a variant's payload
   when the enum's build reaches it, or earlier where such a payload holds
@@ -811,6 +812,27 @@ validate them, and compute the derived properties every later pass reads:
   after `A`;
 * concrete field types; defaults are checked at each construction site
   (`CheckDefaultInit`), with declaration-scope bindings and caller effects.
+
+**Recursive types** (§3.4). The elements of a variable array wait as a
+pointee does, but only until the outermost instantiation that may lead back
+to itself by value is done (`RecursiveBuild::elems`, `EndRecursiveBuild`).
+`MayRecurse` answers "may" from the declarations alone, before any of them is
+instantiated, so a program without such types is built as if they did not
+exist. An instantiation whose elements did lead back to it is marked
+`recursive`. Its `flat`, `holdslinear` and `hasframe` depend on types that
+were not finished when its own fields were walked, so it stays `pending`
+until `EndRecursiveBuild` computes them for the whole group, to a fixpoint.
+It is always variable-class, since a variable array is part of it.
+
+A question about a type asks the same of its fields' types, and here that
+could go round for ever. `AnyFieldOf` and `EachFieldOf` therefore keep the
+field runs of recursive types that the walk has entered, by the function
+doing the walking (`RecursiveWalk`), and enter each once. That is sound for a
+walk whose finding does not depend on the way it got to a type. While such a
+walk is open, no cache keeps an answer found inside it, since it was found
+without the part being walked. A type instantiated in the middle of a walk
+starts its own (`FreshQuery`). A walk that keeps its own record of what it
+has seen uses `EachFieldAgain`.
 
 A declaration whose fields name it with a larger type argument each round
 (spec §3.2) would be instantiated without end: by value through recursion,
@@ -3140,7 +3162,13 @@ outermost member on the call path (`CycleHead`, following
 marked `incycle` and its cycle is linked under that member. A variable of
 non-fixed class in scope in any of those frames is an error at that
 frame's call, since every activation would keep it on a data stack of its
-own (§7.8). A by-value non-fixed parameter is always in scope there. A
+own (§7.8). The one exception is the named result, which is on its
+destination's stack. Which local that is follows from all the returns, so
+the error is kept with the local (`HoldLocal`, `Frame::heldlocals`) until the
+body is checked, and then dropped if codegen will place that local at the
+destination (`ResultLocals`, which asks `NamedResultOf` as `DetectNrvo` does,
+and wants a result type the local is stored as). A by-value non-fixed
+parameter is always in scope there. A
 local whose own initializer calls into the cycle also holds its stack
 across the call, because the local is built in place. Each frame counts
 the calls into a cycle it has been inside, and once the local's type is
@@ -3161,18 +3189,25 @@ of their own, and includes the head that an `if`, `match`, `while` or
 construction is caught after the fact: `NoteTemp` compares the frame's
 count of calls into the cycle before and after the check of an array or
 struct literal of non-fixed class, and of `print` and `str`, as
-`CheckCycleInit` does for an initializer.
+`CheckCycleInit` does for an initializer. A literal that `LandsInPlace`, as
+the value of a `return` or a part of a literal that is one, or as an element
+pushed into the named result, takes no stack and is left alone.
 
 The call's own non-fixed result is checked by its position
 (`CycleCallResult`, `BuiltInPlace`). Following each joining frame's path
 outward from its call, through the constructs whose value is the call's
 value, the path must reach one of these:
 
-* a `return` (or the body's tail) of the same result types, where codegen
-  forwards the result to the caller's destination (for a long-distance
-  return, into its channels);
-* a `push` or `append`, which builds the result at the receiver's top (and
-  which §1.3(4) then rejects as a growth the callee makes).
+* a `return` (or the body's tail) of result types that codegen forwards to
+  the caller's destination (for a long-distance return, into its channels):
+  the same types, or ones the call can build as (`LandsAs`, the checker's
+  mirror of `CallBuildsAt` and `GenAdtAdapted`);
+* an element or field of a literal that itself lands in one of these places,
+  where the call `LandsAs` the slot's type;
+* a `push` or `append`, which builds the result at the receiver's top. For a
+  receiver from outside the cycle, §1.3(4) then rejects this as a growth the
+  callee makes. The named result is the activation's own array, so the callee
+  cannot reach it, and there is nothing to reject.
 
 Anywhere else, the caller takes a temporary for the result before the
 call. A function value's body and a default are checked in frames of their
@@ -6037,7 +6072,14 @@ Layout details needed for byte/C compatibility (`FixedSize`, `LayoutFields`,
 * **Bytes values** (variable class) are self-describing byte images held as
   a `uint8_t *` to the value's start; a field behind a variable-size field
   is reached by a cursor that walks the intervening sizes (`FieldPtr`,
-  `SizeX`, with a generated `gs_size_<T>` walker per dynamic type).
+  `SizeX`, with a generated `gs_size_<T>` walker per dynamic type). A
+  variable array whose elements are of a recursive type (§3.4), or arrays of
+  one, has the bytes they take behind its count (`BytesWord`), so its size is
+  two loads. Without that, `for` over the children of a node would walk every
+  subtree twice, once for the loop's own step, and a walk of the whole tree
+  would take time in its size times its depth. Building one reserves the word
+  and patches it once the elements are there (`ReserveBytesWord`,
+  `PatchBytesWord`, `EmitPrefixPatch`).
 * **Resizable values** are a header in the owning frame (`gs_rhdr { base,
   len }`) with the elements on a data stack. A frame object is instead the C
   struct of the fixed fields, with the tail's header (or nested frame
@@ -6393,7 +6435,11 @@ the slot's layout (`CallBuildsAt`). That is the case for:
 * the result's own layout, for the same type;
 * a variable array's elements, as a run or behind the slot's length prefix
   (`EmitReprefix`);
-* a resizable function result, copied from behind a header of its own;
+* a resizable function result as a variable array of the same elements,
+  whose prefix is reserved in front of the run the callee builds and patched
+  after it (`EmitPrefixPatch`). This is what puts the children a recursive
+  builder returns straight into their parent (§7.8). Into any other array it
+  is copied from behind a header of its own;
 * a builtin's resizable result, behind a variable array's prefix
   (`EmitStr`, `OpenRzDest`).
 
@@ -6453,7 +6499,8 @@ elements and patches it at the return (`EmitPrefixPatch`). The elements are
 moved up only when a varint prefix outgrows its one reserved byte. The same
 binding is made for an *inlined* callee's named result that reaches a
 construction context, which is what keeps §7.3's guarantee for the small
-builders the optimizer inlines. A function that is the target of a
+builders the optimizer inlines, also where a resizable one reaches a variable
+array's slot. A function that is the target of a
 `return from` binds its named result too: a value returned to it from
 below is moved over the named result at the catch (§6.6).
 
@@ -6709,7 +6756,14 @@ gives it rather than reading past the image.
 
 Codegen generates these per type, on demand:
 
-* `gs_size_<T>`: the byte size of a dynamic value.
+* `gs_size_<T>`: the byte size of a dynamic value. For a recursive ADT, the
+  sizes of its fixed-size variants come from a table by tag, and a `switch`
+  handles only the others, with one case for those that walk alike. A walk
+  over a tree calls itself between an element and the step past it, so the C
+  compiler cannot thread the step's jump with the one its `match` made, as it
+  does in a plain loop. The table takes 3 to 40% off a full walk of a JSON
+  document, the more so the better its variants can be predicted. In a plain
+  loop over other ADTs it cost a tenth instead (`bench/goose/records_var.goose`), so those keep the `switch`.
 * `gs_eq_<T>`: structural equality. It is a `memcmp` for gap-free fixed
   types of more than four scalars, and for canonical-encoding bytes values
   that hold no floats, pads or runtime-capacity limited arrays. Otherwise
@@ -6727,7 +6781,14 @@ Codegen generates these per type, on demand:
   equal on both sides by then.
 * `gs_verify_<T>`: the `from_bytes` verifier. It is one framing pass for fixed
   elements, and for variable elements a framing pass that sets an
-  element-start bitmap, followed by a link pass.
+  element-start bitmap, followed by a link pass. A value of a recursive type
+  is checked by a function calling itself (`VerifyPartFn`), which also
+  compares the bytes stored for an array's elements with those they take. It
+  refuses an image nested deeper than `MAX_IMAGE_DEPTH` (1000), since the
+  image decides how much native stack that takes: 120 to 280 bytes a level for
+  a JSON value, and a Windows program's main thread has 1 MB unless it is
+  linked with more, as `goose build` does. The other walkers recurse
+  as deep as the value, which a program of the same recursion built.
 * The tag enums.
 
 Text rendering (`codegen_render.h`) formats scalars through `gs_fmt_*`,

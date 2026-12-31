@@ -668,7 +668,7 @@ inline void CodeGen::DetectNrvo(FnSpec *sp, bool er) {
             nd.stk = cat("gs_dst", j);
             if (rzarr) {
                 nd.prefix = true;
-                nd.ls = LenStore(sp->rets[j]->arr);
+                nd.at = sp->rets[j]->arr;
             } else {
                 nd.lenlv = cat("(*gs_rl", j, ")");
                 nd.fo = IsFrameObj(cand->type);

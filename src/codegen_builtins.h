@@ -930,7 +930,7 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln, bool nobc) {
         return;
     }
     assert(!lv.stk.empty());
-    EmitCopyElems(lv.stk, elem, se.elems, nn);
+    EmitCopyElems(lv.stk, elem, se.elems, nn, se.bytes);
     L(v.lenlv, " += ", nn, ";");
 }
 
@@ -1489,13 +1489,16 @@ inline void CodeGen::PayloadOf(Node *n, string &src, string &sz) {
         L("int64_t ", cnt, " = ", v.len, ";");
         se.elems = v.elems;
         se.n = cnt;
+        se.bytes = v.bytes;
     } else {
         se = GenSrcElems(n);
     }
     src = T();
     L("const uint8_t *", src, " = (const uint8_t *)(", se.elems, ");");
     sz = T();
-    if (IsFix(elem)) {
+    if (!se.bytes.empty()) {
+        L("int64_t ", sz, " = ", se.bytes, ";");
+    } else if (IsFix(elem)) {
         L("int64_t ", sz, " = (", se.n, ") * ", FixedSize(elem), ";");
     } else {
         auto i = T();
@@ -1549,10 +1552,10 @@ inline CodeGen::RzDest CodeGen::OpenRzDest(TypeExpr *t, Dst d0, Line ln, const c
         auto at = d0.t && d0.t->kind == TY_ARRAY && d0.t->arr->akind == A_VAR ? d0.t
                   : resz ? nullptr : t;
         if (!at) Fail(ln, cat(what, "() needs a resizable or variable-array destination"));
-        rd.ls = LenStore(at->arr);
+        rd.at = at->arr;
         rd.pref = T();
         L("uint8_t *", rd.pref, " = ", Top(rd.stk), ";");
-        Bump(rd.stk, cat(PrefixBytes(rd.ls)));
+        Bump(rd.stk, cat(PrefixBytes(rd.at)));
     }
     rd.elems = T();
     L("uint8_t *", rd.elems, " = ", Top(rd.stk), ";");
@@ -1560,7 +1563,7 @@ inline CodeGen::RzDest CodeGen::OpenRzDest(TypeExpr *t, Dst d0, Line ln, const c
 }
 
 inline void CodeGen::CloseRzDest(RzDest &rd, const string &count) {
-    if (!rd.pref.empty()) EmitPrefixPatch(rd.pref, rd.ls, rd.stk, count, rd.elems);
+    if (!rd.pref.empty()) EmitPrefixPatch(rd.pref, rd.at, rd.stk, count, rd.elems);
     else L(rd.lenlv, " = ", count, ";");
 }
 

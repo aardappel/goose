@@ -368,13 +368,20 @@ fn filter<T, F>(xs: const T[:]) -> T[>..]
 fn fold<T, A, F>(xs: const T[:], acc: A) -> A   // acc = F(acc, x)
 fn sum<T>(xs: const T[:]) -> T                  // from default<T>()
 fn concat<T>(a: T[:], b: T[:]) -> T[>..]
+fn build<T, F>() -> T[>..]                      // the array F pushes to
 ```
 
 ```goose
 let squares = xs.map() { it * it };
 let evens = xs.filter() { it % 2 == 0 };
 let total = fold(xs, 0.0) { a, x => a + x };
+let odds = build<i64>() { out => for i in 5 { out.push(2 * i + 1); } };
 ```
+
+`build` fills an array where the caller wants it, with statements, in the
+middle of an expression. It is how a node of a recursive type gets its
+children in place ([reference](reference.md#trees-in-one-array)):
+`Json.Arr { kids: build<Json..>() { out => .. } }`.
 
 ### Arrays: in place
 

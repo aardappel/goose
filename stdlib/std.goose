@@ -636,6 +636,15 @@ fn filter<T, F>(xs: const T[:]) -> kept: T[>..] ensures kept.len <= xs.len {
     return out;
 }
 
+// The array F fills: F gets it empty, and grows it where the caller wants the
+// result, so build<T>() { out => ... } gives a T[] its elements in place,
+// also inside the element of another array being built (§4.3).
+fn build<T, F>() -> T[>..] {
+    var out: T[>..] = [];
+    F(out);
+    return out;
+}
+
 // acc = F(acc, x) for each x, from the seed.
 fn fold<T, A, F>(xs: const T[:], acc: A) -> A {
     var a = acc;

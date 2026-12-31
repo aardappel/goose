@@ -488,6 +488,9 @@ struct CodeGen {
     bool IsVoidT(TypeExpr *t) { return !t || t->kind == TY_VOID; }
 
     IntStorage LenStore(TypeArray *a);
+    IntStorage BytesStore(TypeArray *a);
+    int64_t BytesWord(TypeArray *a);
+    bool IsRecursive(TypeExpr *t);
 
     static int64_t IntSize(IntStorage s) { return IntBits(s) / 8; }
 
@@ -594,7 +597,10 @@ struct CodeGen {
     bool NeedsVerifyWalk(TypeExpr *t);
     string VerifyFn(TypeExpr *elem);
     void VNeed(string &b, const string &q, const string &bytes);
-    void EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, const string &q, bool links);
+    void EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, const string &q, bool links,
+                        bool open = false);
+    static constexpr int MAX_IMAGE_DEPTH = 1000;
+    string VerifyPartFn(TypeExpr *t, TypeExpr *elem, bool links);
     void EmitVerifyFields(string &b, const vector<Field> &fields,
                           const vector<TypeExpr *> &ftypes, const Layout *lo, int64_t total,
                           TypeExpr *elem, const string &q, bool links);
@@ -833,7 +839,7 @@ struct CodeGen {
     struct NrvoDest {
         string stk;               // Destination stack expression.
         string lenlv;             // Receiving count; empty for a packed value.
-        IntStorage ls = IS_U32;   // The prefix's length storage.
+        TypeArray *at = nullptr;  // The variable array whose prefix goes in front.
         bool prefix = false;      // Reserve prefix bytes and patch the count.
         bool inlined = false;     // Bound by an InlineBlock, not by DetectNrvo.
         bool fo = false;          // A frame object: lenlv receives the whole object.
@@ -1228,6 +1234,7 @@ struct CodeGen {
     struct ArrView {
         string elems;      // Pointer expression (typed for val fixed/limited).
         string len;        // int64 length expression.
+        string bytes;      // int64 size of the elements, where the array stores it.
         string lenlv;      // Length lvalue for ops that change it (may be typed).
         TypeExpr *elem = nullptr;
         bool typedelems = false;   // elems is CT* (else uint8_t*).
@@ -1452,6 +1459,9 @@ struct CodeGen {
     bool WholeStore(TypeExpr *t);
     void EmitLenCheck(IntStorage ls, const string &n);
     void EmitLenStore(const string &stk, IntStorage ls, const string &n);
+    void EmitBytesStore(TypeArray *a, const string &at, const string &bytes);
+    string ReserveBytesWord(const string &stk, TypeExpr *at, const string &lenlv);
+    void PatchBytesWord(const string &word, TypeExpr *at, const string &stk);
     void EmitArrayCount(const string &stk, TypeExpr *at, const string &lenlv, const string &n,
                         bool check);
     void EmitVarintStore(const string &stk, const string &x);
@@ -1483,13 +1493,15 @@ struct CodeGen {
     int64_t relrootmax = 0;
 
     void ComputeRelRootMax();
-    void EmitCopyElems(const string &stk, TypeExpr *elem, const string &src, const string &n);
+    void EmitCopyElems(const string &stk, TypeExpr *elem, const string &src, const string &n,
+                       const string &bytes = "");
 
     // Element count + elements pointer of an array/slice-valued source node,
     // for construction and append. Understands string literals, slices, and
     // all array kinds (through references too).
     struct SrcElems {
         string elems, n;
+        string bytes;   // As ArrView::bytes.
     };
 
     SrcElems GenSrcElems(Node *n);
@@ -1749,11 +1761,15 @@ struct CodeGen {
     vector<string> GenForward(Call *c, const vector<TypeExpr *> &rets, const vector<Dst> &chans);
     void GenNormalReturn(const vector<Node *> &vals);
 
-    // The bytes a length prefix of this storage reserves ahead of the
-    // elements. A varint takes the one byte that covers counts under 128.
-    int64_t PrefixBytes(IntStorage ls) { return ls == IS_VARINT ? 1 : IntSize(ls); }
+    // The bytes the prefix of a variable array of this type reserves ahead of
+    // the elements. A varint count takes the one byte that covers counts
+    // under 128.
+    int64_t PrefixBytes(TypeArray *a) {
+        auto ls = LenStore(a);
+        return (ls == IS_VARINT ? 1 : IntSize(ls)) + BytesWord(a);
+    }
 
-    void EmitPrefixPatch(const string &pref, IntStorage ls, const string &stk, const string &count,
+    void EmitPrefixPatch(const string &pref, TypeArray *a, const string &stk, const string &count,
                          const string &elems);
     void EmitNrvoFinish(const NrvoDest &nd);
     void Epilogue(const string &retv);
@@ -1772,7 +1788,7 @@ struct CodeGen {
     string CallVal0(Call *c, const string &r0, TypeExpr *want = nullptr);
     Loc CallResLoc(Call *c, const string &r0);
     string BytesResultBase(const Dst &dd, string &stk);
-    void EmitSlidePrefix(const string &base, IntStorage ls, const string &stk, const string &lenlv);
+    void EmitSlidePrefix(const string &base, TypeArray *a, const string &stk, const string &lenlv);
     vector<string> EmitCall(Call *c, Dst d0, vector<Dst> *alldst = nullptr);
     void EmitCallInto(Call *c, vector<Dst> &dsts);
     vector<string> EmitExternCall(Call *c, FnSpec *sp);
@@ -1896,7 +1912,7 @@ struct CodeGen {
     // the count in a prefix reserved in front of the elements instead.
     struct RzDest {
         string stk, lenlv, hdr, pref, elems;
-        IntStorage ls = IS_U32;
+        TypeArray *at = nullptr;   // As NrvoDest::at, where `pref` is reserved.
     };
 
     RzDest OpenRzDest(TypeExpr *t, Dst d0, Line ln, const char *what);

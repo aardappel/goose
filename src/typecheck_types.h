@@ -80,7 +80,8 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         inst->flat = false;
     }
     inst->args = t->struc->args;
-    inst->run = { &st->fields, &inst->ftypes };
+    auto recurses = MayRecurse(t);
+    inst->run = { &st->fields, &inst->ftypes, recurses };
     st->insts.push_back(inst);
     t->struc->inst = inst;
     vector<pair<string_view, TypeExpr *>> bindings;
@@ -95,7 +96,9 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
     // nor their size classes change the owner's SC_ROOT classification.
     auto lastreal = LastRealField(st->fields);
     typechain.push_back(t);
+    FreshQuery fq;
     BeginTypeBuild();
+    if (recurses) recursing.building++;
     for (auto i = 0; i < (int)st->fields.size(); i++) {
         if (st->isroot && st->fields[i].ispad)
             Error(st->line, "root structs have no packed byte layout; padding belongs inside a component");
@@ -114,16 +117,8 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
                                     " is a ", TypeStr(ft), ", which is not fixed-size: a "
                                     "coroutine's frame holds its parameters, so take it by "
                                     "reference (§7.16)"));
-            if (HoldsLinear(ft))
-                Error(st->line, cat("parameter ", st->fields[i].name, " of coro fn ", st->name,
-                                    " holds a linear value (", TypeStr(ft), "): a frame may be "
-                                    "dropped or copied, so a coroutine borrows what it works on "
-                                    "(§7.16)"));
         }
-        if (HoldsLinear(ft)) {
-            ValidateLinearField(ft, st->fields[i], cat("struct ", st->name), st->line, st->isroot);
-            inst->holdslinear = true;
-        }
+        if (!recurses) AddFieldFacts(inst, i);
         auto c = ClassOf(ft);
         if (c == SC_RESIZABLE && !st->isroot) {
             // A pad after the tail too: its bytes would lie where the tail
@@ -137,9 +132,6 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         } else if (c == SC_VARIABLE && inst->sclass == SC_FIXED) {
             inst->sclass = SC_VARIABLE;
         }
-        // Whether a frame is flat its layout says, later (IsFlat).
-        if (HoldsFrame(ft)) inst->hasframe = true;
-        else inst->flat = inst->flat && IsFlat(ft);
     }
     if (inst->sclass == SC_RESIZABLE) {
         auto fo = true;
@@ -154,15 +146,44 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         }
         inst->frameobj = fo;
     }
-    // take() and replace() exchange a linear field where it lies, as a C
-    // member: the struct around it has a C layout of its own.
+    if (!recurses) CheckLinearHolder(inst);
+    inst->validated = true;
+    typechain.pop_back();
+    if (recurses) {
+        inst->pending = true;
+        recursing.structs.push_back(inst);
+        EndRecursiveBuild();
+    }
+    EndTypeBuild();
+    return inst;
+}
+
+// What a struct holds by its field i: linear values, checked, frames, and
+// anything that is not flat.
+inline void TypeCheck::AddFieldFacts(StructInst *inst, int i) {
+    auto st = inst->st;
+    auto ft = inst->ftypes[i];
+    if (HoldsLinear(ft)) {
+        if (st->coro)
+            Error(st->line, cat("parameter ", st->fields[i].name, " of coro fn ", st->name,
+                                " holds a linear value (", TypeStr(ft), "): a frame may be "
+                                "dropped or copied, so a coroutine borrows what it works on "
+                                "(§7.16)"));
+        ValidateLinearField(ft, st->fields[i], cat("struct ", st->name), st->line, st->isroot);
+        inst->holdslinear = true;
+    }
+    // Whether a frame is flat its layout says, later (IsFlat).
+    if (HoldsFrame(ft)) inst->hasframe = true;
+    else inst->flat = inst->flat && IsFlat(ft);
+}
+
+// take() and replace() exchange a linear field where it lies, as a C
+// member: the struct around it has a C layout of its own.
+inline void TypeCheck::CheckLinearHolder(StructInst *inst) {
+    auto st = inst->st;
     if (inst->holdslinear && !st->isroot && inst->sclass != SC_FIXED)
         Error(st->line, cat("struct ", st->name, " holds linear values, so it must be fixed-size: "
                             "keep its variable-size fields in a struct of their own"));
-    inst->validated = true;
-    typechain.pop_back();
-    EndTypeBuild();
-    return inst;
 }
 
 inline EnumInst *TypeCheck::GetEnumInst(TypeExpr *t) {
@@ -185,15 +206,29 @@ inline EnumInst *TypeCheck::GetEnumInst(TypeExpr *t) {
                 inst->vftypes.back().push_back(f.ispad ? nullptr : Subst(f.type));
         }
     });
+    auto recurses = MayRecurse(t);
     for (size_t vi = 0; vi < en->variants.size(); vi++)
-        inst->runs.push_back({ &en->variants[vi].fields, &inst->vftypes[vi] });
+        inst->runs.push_back({ &en->variants[vi].fields, &inst->vftypes[vi], recurses });
     inst->vbuilt.assign(en->variants.size(), 0);
     typechain.push_back(t);
+    FreshQuery fq;
     BeginTypeBuild();
+    if (recurses) recursing.building++;
     for (size_t vi = 0; vi < en->variants.size(); vi++) BuildVariant(inst, vi);
     inst->validated = true;
     typechain.pop_back();
+    if (recurses) {
+        inst->pending = true;
+        recursing.enums.push_back(inst);
+        EndRecursiveBuild();
+    }
     EndTypeBuild();
+    if (!recurses) CheckResizableSelfRel(inst);
+    return inst;
+}
+
+inline void TypeCheck::CheckResizableSelfRel(EnumInst *inst) {
+    auto en = inst->en;
     // A whole assignment may replace a resizable ADT's variant (§4.4), so its
     // payloads bind by value only (§8.1), and a copy does not keep
     // self-relative references (§3.9): nothing could read those of a payload
@@ -217,7 +252,6 @@ inline EnumInst *TypeCheck::GetEnumInst(TypeExpr *t) {
                                     " holds self-relative references, which a copy does not "
                                     "keep (§3.9): make them plain or `in pool` references"));
     }
-    return inst;
 }
 
 // A variant's payload is validated where the enum's build reaches the
@@ -237,12 +271,7 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
         if (auto zs = ZeroSizeKind(ft))
             Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
-        // A match binds a fixed-mode payload by value, and a whole assignment
-        // replaces a variant: both would copy or drop what the payload holds.
-        if (HoldsLinear(ft))
-            Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
-                                " holds a linear value (", TypeStr(ft), "): an enum's payloads "
-                                "cannot hold linear values; keep it in a struct field"));
+        if (!inst->runs[vi].recursive) AddFieldFacts(inst, vi, i);
         auto c = ClassOf(ft);
         if (c == SC_RESIZABLE) {
             if (i + 1 < (int)v.fields.size())
@@ -252,11 +281,132 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
             inst->varclass = SC_RESIZABLE;
         }
         if (c != SC_FIXED) inst->allfixed = false;
-        if (HasRelRefT(ft)) inst->selfrel = true;
-        if (HoldsFrame(ft)) inst->hasframe = true;
-        else inst->flat = inst->flat && IsFlat(ft);
     }
     inst->vbuilt[vi] = 2;
+}
+
+// What an enum holds by field i of its variant vi: no linear value, and
+// self-relative references, frames, and anything that is not flat.
+inline void TypeCheck::AddFieldFacts(EnumInst *inst, size_t vi, int i) {
+    auto en = inst->en;
+    auto &v = en->variants[vi];
+    auto ft = inst->vftypes[vi][i];
+    // A match binds a fixed-mode payload by value, and a whole assignment
+    // replaces a variant: both would copy or drop what the payload holds.
+    if (HoldsLinear(ft))
+        Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
+                            " holds a linear value (", TypeStr(ft), "): an enum's payloads "
+                            "cannot hold linear values; keep it in a struct field"));
+    if (HasRelRefT(ft)) inst->selfrel = true;
+    if (HoldsFrame(ft)) inst->hasframe = true;
+    else inst->flat = inst->flat && IsFlat(ft);
+}
+
+// Whether t may be a type that holds itself by value (§3.4), or hold one: by
+// the declarations t names, whose fields name others. A declaration's own
+// fields name what it always holds, and a type argument what an instance of
+// it may.
+inline bool TypeCheck::MayRecurse(TypeExpr *t) {
+    if (!t) return false;
+    auto args = [&](const vector<TypeExpr *> &ts) {
+        for (auto a : ts) if (MayRecurse(a)) return true;
+        return false;
+    };
+    auto fields = [&](const vector<Field> &fs) {
+        for (auto &f : fs) if (!f.ispad && MayRecurse(f.type)) return true;
+        return false;
+    };
+    auto decl = [&](Recurses &known, auto walk) {
+        if (known == RC_UNKNOWN) {
+            known = RC_WALKING;
+            known = walk() ? RC_YES : RC_NO;
+        }
+        return known != RC_NO;   // Met again on the way: a cycle.
+    };
+    switch (t->kind) {
+        case TY_ARRAY: return MayRecurse(t->arr->sub);
+        case TY_VARIANT: return MayRecurse(t->var->adt);
+        case TY_STRUCT: {
+            auto st = t->struc->st;
+            // A coroutine's state is known by its body only (CoroInst), and a
+            // frame is fixed-size, which no type holding itself is.
+            if (st->stateof || st->coro) return false;
+            return decl(st->recurses, [&]() { return fields(st->fields); }) || args(t->struc->args);
+        }
+        case TY_ENUM: {
+            auto en = t->enu->en;
+            return decl(en->recurses, [&]() {
+                for (auto &v : en->variants) if (fields(v.fields)) return true;
+                return false;
+            }) || args(t->enu->args);
+        }
+        default: return false;
+    }
+}
+
+// The outermost of the instances that may lead back to themselves is built:
+// every one of them has its size class, which no array's elements bear on, so
+// the elements that waited are checked now, and the types those build.
+// Then what the instances hold is collected until it no longer changes, as
+// each may hold every other, and the rules about that are checked.
+inline void TypeCheck::EndRecursiveBuild() {
+    if (recursing.building > 1) {
+        recursing.building--;
+        return;
+    }
+    for (size_t i = 0; i < recursing.elems.size(); i++) {
+        auto [t, l, chain] = recursing.elems[i];
+        swap(typechain, chain);
+        ValidateType(t->arr->sub, l, VT_ELEM);
+        swap(typechain, chain);
+        if (ClassOf(t->arr->sub) == SC_RESIZABLE)
+            Error(l, cat("array elements may not be resizable: ", TypeStr(t->arr->sub),
+                         "; a type holding an array of its own type holds it as a ",
+                         TypeStr(t->arr->sub), "[], filled where it is built (§3.4)"));
+    }
+    // A value of type t holds one of the instance x's.
+    function<bool(TypeExpr *, const void *)> holds = [&](TypeExpr *t, const void *x) {
+        if (t->kind == TY_ARRAY) return holds(t->arr->sub, x);
+        if (t->kind == TY_STRUCT && GetStructInst(t) == x) return true;
+        if (t->kind == TY_ENUM && GetEnumInst(t) == x) return true;
+        return AnyField(t, [&](TypeExpr *ft) { return holds(ft, x); });
+    };
+    for (auto si : recursing.structs)
+        si->recursive = AnyFieldOf(RunsOf(si), [&](TypeExpr *ft) { return holds(ft, si); });
+    for (auto ei : recursing.enums)
+        ei->recursive = AnyFieldOf(RunsOf(ei), [&](TypeExpr *ft) { return holds(ft, ei); });
+    for (auto changed = true; changed;) {
+        changed = false;
+        auto collect = [&](auto inst, bool &linear) {
+            auto flat = inst->flat, hasframe = inst->hasframe, waslinear = linear;
+            EachFieldAgain(RunsOf(inst), [&](TypeExpr *ft) {
+                linear = linear || HoldsLinear(ft);
+                if (HoldsFrame(ft)) inst->hasframe = true;
+                else inst->flat = inst->flat && IsFlat(ft);
+            });
+            changed = changed || flat != inst->flat || hasframe != inst->hasframe ||
+                      waslinear != linear;
+        };
+        for (auto si : recursing.structs) collect(si, si->holdslinear);
+        for (auto ei : recursing.enums) {
+            auto linear = false;
+            collect(ei, linear);
+        }
+    }
+    for (auto &[t, l, chain] : recursing.elems) NoFixedLinearElems(t, l);
+    for (auto si : recursing.structs) {
+        for (auto i = 0; i < (int)si->ftypes.size(); i++) if (si->ftypes[i]) AddFieldFacts(si, i);
+        CheckLinearHolder(si);
+    }
+    for (auto ei : recursing.enums) {
+        for (size_t vi = 0; vi < ei->vftypes.size(); vi++)
+            for (auto i = 0; i < (int)ei->vftypes[vi].size(); i++)
+                if (ei->vftypes[vi][i]) AddFieldFacts(ei, vi, i);
+        CheckResizableSelfRel(ei);
+    }
+    for (auto si : recursing.structs) si->pending = false;
+    for (auto ei : recursing.enums) ei->pending = false;
+    recursing = {};
 }
 
 // The outermost instance validates the pointees its build left, and those
@@ -438,7 +588,9 @@ inline bool TypeCheck::Reaches(TypeExpr *t, const function<bool(TypeExpr *)> &pr
                            : t->kind == TY_ENUM ? pair<void *, void *>(GetEnumInst(t), nullptr)
                            : pair<void *, void *>(GetEnumInst(t->var->adt), t->var->variant);
                 if (!seen.insert(key).second) return false;
-                return AnyField(t, walk);
+                auto found = false;
+                EachFieldAgain(FieldRuns(t), [&](TypeExpr *ft) { found = found || walk(ft); });
+                return found;
             }
             default: return false;
         }
@@ -470,10 +622,11 @@ inline bool TypeCheck::HoldsPlainRef(TypeExpr *t) {
         case TY_SLICE: return true;
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT: case TY_ARRAY:
             if (auto known = holdsplainref.find(t)) {
-                assert(*known == HoldsPlainRefWalk(t));
+                assert(recursivewalks.open || *known == HoldsPlainRefWalk(t));
                 return *known;
             }
-            if (typesbuilding || !stabletypes.Ready(t)) return HoldsPlainRefWalk(t);
+            if (typesbuilding || recursivewalks.open || !stabletypes.Ready(t))
+                return HoldsPlainRefWalk(t);
             {
                 auto r = HoldsPlainRefWalk(t);
                 holdsplainref[t] = r;
@@ -838,13 +991,16 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
         }
         case TY_ARRAY: {
             RequireComplete(t, l);
+            // What an array of any length holds bears on neither its size
+            // class nor its layout, so its elements may be of a type still
+            // being built (§3.4): they wait for it (EndRecursiveBuild).
+            if (recursing.building && (t->arr->akind == A_VAR || t->arr->akind == A_GROW) &&
+                MayRecurse(t->arr->sub)) {
+                recursing.elems.push_back({ t, l, typechain });
+                break;
+            }
             ValidateType(t->arr->sub, l, VT_ELEM);
-            // An element holding a linear value enters and leaves one at a
-            // time, by push and pop, which a fixed-length array has none of.
-            if ((t->arr->akind == A_FIXED || t->arr->akind == A_VAR) && HoldsLinear(t->arr->sub))
-                Error(l, cat("an array of fixed length cannot hold linear values (",
-                             TypeStr(t->arr->sub), "): they enter and leave one at a time, by "
-                             "push and pop, so use a growable array"));
+            NoFixedLinearElems(t, l);
             // One is the variable declaring it for its whole life, which
             // answers for its elements where its scope ends.
             if ((pos == VT_RET || pos == VT_PARAM) && HoldsLinear(t->arr->sub))
@@ -884,6 +1040,15 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
             return;
     }
     if (pos == VT_ELEM) NoZeroSizeElement(t, l);
+}
+
+// An element holding a linear value enters and leaves one at a time, by push
+// and pop, which a fixed-length array has none of.
+inline void TypeCheck::NoFixedLinearElems(TypeExpr *t, Line l) {
+    if ((t->arr->akind == A_FIXED || t->arr->akind == A_VAR) && HoldsLinear(t->arr->sub))
+        Error(l, cat("an array of fixed length cannot hold linear values (",
+                     TypeStr(t->arr->sub), "): they enter and leave one at a time, by "
+                     "push and pop, so use a growable array"));
 }
 
 inline void TypeCheck::ValidatePointee(TypeExpr *t, Line l) {
@@ -1353,10 +1518,11 @@ template<typename F> bool TypeCheck::StableTypeQuery(TypePairCache &cache, TypeE
     pair key { t, of };
     if (auto known = cache.find(key)) {
         // Assertion builds compare each cached answer with the walk.
-        assert(*known == walk());
+        assert(recursivewalks.open || *known == walk());
         return *known;
     }
-    if (typesbuilding || !stabletypes.Ready(t) || !stabletypes.Ready(of)) return walk();
+    if (typesbuilding || recursivewalks.open || !stabletypes.Ready(t) || !stabletypes.Ready(of))
+        return walk();
     auto r = walk();
     cache[key] = r;
     return r;
@@ -2034,7 +2200,7 @@ inline int TypeCheck::ElemArrayPlaces(TypeExpr *t, TypeExpr *of) {
         return AnyField(of, [&](TypeExpr *ft) { return HoldsByValue(ft, of, open); }) ? 2 : 1;
     }
     auto n = 0;
-    EachField(t, [&](TypeExpr *ft) { n = min(2, n + ElemArrayPlaces(ft, of)); });
+    EachFieldAgain(FieldRuns(t), [&](TypeExpr *ft) { n = min(2, n + ElemArrayPlaces(ft, of)); });
     return n;
 }
 
@@ -2070,7 +2236,7 @@ inline void TypeCheck::ArrayElemsReached(TypeExpr *t, vector<TypeExpr *> &out,
         if (!seen) out.push_back(sub);
         ArrayElemsReached(t->arr->sub, out, open);
     } else {
-        EachField(t, [&](TypeExpr *ft) { ArrayElemsReached(ft, out, open); });
+        EachFieldAgain(FieldRuns(t), [&](TypeExpr *ft) { ArrayElemsReached(ft, out, open); });
     }
 }
 

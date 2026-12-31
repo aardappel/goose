@@ -1026,7 +1026,8 @@ inline TypeExpr *TypeCheck::OverloadedPart(Call *c, TypeExpr *t, vector<TypeExpr
         case TY_REF: return OverloadedPart(c, t->ref->sub, seen);
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT: {
             TypeExpr *part = nullptr;
-            EachField(t, [&](TypeExpr *ft) { if (!part) part = OverloadedPart(c, ft, seen); });
+            EachFieldAgain(FieldRuns(t),
+                           [&](TypeExpr *ft) { if (!part) part = OverloadedPart(c, ft, seen); });
             return part;
         }
         default: return nullptr;
@@ -1114,7 +1115,9 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
             if (t->kind == TY_ENUM && !t->enu->varmode) value = TempCopy(value);
             {
                 auto childhdr = t->kind == TY_STRUCT && hasheader && GetStructInst(t)->frameobj;
-                EachField(t, [&](TypeExpr *ft) { child(ft, IsRefOrSlice(ft), -1, childhdr); });
+                EachFieldAgain(FieldRuns(t), [&](TypeExpr *ft) {
+                    child(ft, IsRefOrSlice(ft), -1, childhdr);
+                });
             }
             return;
         default:

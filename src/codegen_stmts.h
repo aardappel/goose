@@ -813,7 +813,7 @@ inline Dst CodeGen::DeclStackLocal(VarDef *d, bool forlocal) {
             if (nd.prefix) {
                 nd.pref = T();
                 L("uint8_t *", nd.pref, " = ", Top(stk), ";");
-                Bump(stk, cat(PrefixBytes(nd.ls)));
+                Bump(stk, cat(PrefixBytes(nd.at)));
             }
             nd.hdr = name;
         }
@@ -1085,15 +1085,23 @@ inline void CodeGen::GenNormalReturn(const vector<Node *> &vals) {
     Epilogue(retv);
 }
 
-// Writes the count into the prefix bytes reserved at `pref`, in front of
+// Writes the count, and the bytes the elements take where arrays of type `a`
+// store them, into the prefix bytes reserved at `pref`, in front of
 // the `count` elements that run from `elems` to the top of `stk`. Fixed
 // widths patch in place; a varint moves the elements up by one or two
 // bytes only when the count outgrew its reserved byte.
-inline void CodeGen::EmitPrefixPatch(const string &pref, IntStorage ls, const string &stk,
+inline void CodeGen::EmitPrefixPatch(const string &pref, TypeArray *a, const string &stk,
                                      const string &count, const string &elems) {
+    auto ls = LenStore(a);
+    string bytes;
+    if (BytesWord(a)) {
+        bytes = T();
+        L("int64_t ", bytes, " = ", Top(stk), " - (", elems, ");");
+    }
     if (ls != IS_VARINT) {
         EmitLenCheck(ls, count);
         L("*(", IntCT(ls), " *)", pref, " = (", IntCT(ls), ")(", count, ");");
+        if (!bytes.empty()) EmitBytesStore(a, cat(pref, " + ", IntSize(ls)), bytes);
         return;
     }
     L("if ((", count, ") < 128) {");
@@ -1111,6 +1119,7 @@ inline void CodeGen::EmitPrefixPatch(const string &pref, IntStorage ls, const st
     L(TopW(stk), " += ", ms, " - 1;");
     ind--;
     L("}");
+    if (!bytes.empty()) EmitBytesStore(a, cat(pref, " + GS_ULEB_SIZE(", pref, ")"), bytes);
 }
 
 // Completes a named result whose elements are already at the destination:
@@ -1120,7 +1129,7 @@ inline void CodeGen::EmitNrvoFinish(const NrvoDest &nd) {
     if (nd.hdr.empty()) return;   // A packed non-resizable result is complete.
     if (nd.fo) { L(nd.lenlv, " = ", nd.hdr, ";"); return; }
     if (!nd.prefix) { L(nd.lenlv, " = ", nd.hdr, ".len;"); return; }
-    EmitPrefixPatch(nd.pref, nd.ls, nd.stk, cat(nd.hdr, ".len"), cat(nd.hdr, ".base"));
+    EmitPrefixPatch(nd.pref, nd.at, nd.stk, cat(nd.hdr, ".len"), cat(nd.hdr, ".base"));
 }
 
 inline void CodeGen::Epilogue(const string &retv) {

@@ -407,17 +407,21 @@ inline CodeGen::ArrView CodeGen::RawArrayView(const Loc &lv) {
         case A_VAR: {
             assert(!lv.val);
             auto ls = LenStore(t->arr);
+            auto bw = BytesWord(t->arr);
             if (ls == IS_VARINT) {
                 // Sequential unless elements are fixed; length prefix is
                 // dynamic, so materialize both once.
                 auto p = T();
-                L("uint8_t *", p, " = (", lv.s, ") + GS_ULEB_SIZE(", lv.s, ");");
+                L("uint8_t *", p, " = (", lv.s, ") + GS_ULEB_SIZE(", lv.s, ")",
+                  bw ? cat(" + ", bw) : string(), ";");
                 v.elems = p;
                 v.len = cat("GS_ULEB_READ(", lv.s, ")");
             } else {
-                v.elems = cat("((", lv.s, ") + ", IntSize(ls), ")");
+                v.elems = cat("((", lv.s, ") + ", IntSize(ls) + bw, ")");
                 v.len = cat("(int64_t)*(", IntCT(ls), " *)(", lv.s, ")");
             }
+            if (bw) v.bytes = cat("(int64_t)*(", IntCT(BytesStore(t->arr)), " *)(", v.elems, " - ",
+                                  bw, ")");
             return v;
         }
         default:   // Grow / grow-shrink: elements at base, length in the header.

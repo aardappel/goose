@@ -3109,11 +3109,10 @@ struct BCE {
     // `refs`, a reference anywhere in it counts too: storing one redirects
     // whatever place is reached through it. Without `lens`, only a
     // reference does.
-    static bool HoldsLen(TypeExpr *t, bool refs = false, bool lens = true, int depth = 0) {
-        if (!t || depth > 32) return true;
-        auto any = [&](const vector<TypeExpr *> &fts) {
-            for (auto ft : fts) if (ft && HoldsLen(ft, refs, lens, depth + 1)) return true;
-            return false;
+    static bool HoldsLen(TypeExpr *t, bool refs = false, bool lens = true) {
+        if (!t) return true;
+        auto any = [&](span<const FieldRun> runs) {
+            return AnyFieldOf(runs, [&](TypeExpr *ft) { return HoldsLen(ft, refs, lens); });
         };
         switch (t->kind) {
             case TY_SLICE:
@@ -3122,14 +3121,12 @@ struct BCE {
                 return refs;
             case TY_ARRAY:
                 return (lens && t->arr->akind != A_FIXED) ||
-                       HoldsLen(t->arr->sub, refs, lens, depth + 1);
+                       HoldsLen(t->arr->sub, refs, lens);
             case TY_STRUCT:
-                return !t->struc->inst || any(t->struc->inst->ftypes);
+                return !t->struc->inst || any(RunsOf(t->struc->inst));
             case TY_ENUM: case TY_VARIANT: {
                 auto inst = t->kind == TY_ENUM ? t->enu->inst : t->var->adt->enu->inst;
-                if (!inst) return true;
-                for (auto &fts : inst->vftypes) if (any(fts)) return true;
-                return false;
+                return !inst || any(RunsOf(inst));
             }
             case TY_GENERIC:
                 return true;

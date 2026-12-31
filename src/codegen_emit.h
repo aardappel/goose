@@ -41,19 +41,19 @@ inline const VarDef *CodeGen::OpenIbNrvo(InlineBlock *ib, const Dst &d) {
         nd.fo = IsFrameObj(ct);
     } else {
         // A value receiver: the elements need a length prefix in front of
-        // them. Its storage is the one the call itself would have written
-        // -- the result type's, retargeted to the slot's when the receiver
-        // names one (the retarget GenConstruct does at the leaf).
+        // them. Its storage is the slot's where the receiver names one (the
+        // retarget GenConstruct does at the leaf), else the one the call
+        // itself would have written, the result type's.
         auto at = ib->spec->rets[0];
-        if (!at || at->kind != TY_ARRAY || at->arr->akind != A_VAR) return nullptr;
+        if (!at || at->kind != TY_ARRAY) return nullptr;
         if (d.t) {
-            if (d.t->kind != TY_ARRAY || d.t->arr->akind != A_VAR ||
-                !TEq(d.t->arr->sub, at->arr->sub)) return nullptr;
+            if (d.t->kind != TY_ARRAY || !TEq(d.t->arr->sub, at->arr->sub)) return nullptr;
             at = d.t;
         }
+        if (at->arr->akind != A_VAR) return nullptr;
         if (ct->kind != TY_ARRAY || !TEq(ct->arr->sub, at->arr->sub)) return nullptr;
         nd.prefix = true;
-        nd.ls = LenStore(at->arr);
+        nd.at = at->arr;
     }
     nrvo[vd] = nd;
     return vd;

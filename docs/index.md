@@ -79,9 +79,9 @@ is built.
 * [Independently owned dynamic data](design/owning_dynamic_data.md): an
   editor's open documents in slice pools, and what could follow: extensions of
   the pool, a stack for each element, and memory that the program does not own.
-* [Nested growth](design/nested_growth.md): building a recursive tree, such as
-  a JSON tape, in place on one stack by growing a container on the open path. A
-  proposal.
+* [Nested growth](design/nested_growth.md): trees built in place in one array
+  (spec §3.4): how the feature does on real algorithms, against pools of linked
+  nodes, and what could still be added.
 * [Column arrays](design/soa.md): a struct-of-arrays storage. A proposal, with
   measurements of what programs can write today.
 * [Slicing sequential arrays](design/sequential_slicing.md): what may still be

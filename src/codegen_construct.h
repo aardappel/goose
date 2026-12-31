@@ -69,6 +69,32 @@ inline void CodeGen::EmitLenStore(const string &stk, IntStorage ls, const string
     }
 }
 
+// Stores the bytes a variable array's elements take where it keeps them
+// (BytesWord).
+inline void CodeGen::EmitBytesStore(TypeArray *a, const string &at, const string &bytes) {
+    auto bs = BytesStore(a);
+    auto n = T();
+    L("int64_t ", n, " = ", bytes, ";");
+    EmitLenCheck(bs, n);
+    L("*(", IntCT(bs), " *)(", at, ") = (", IntCT(bs), ")", n, ";");
+}
+
+// The place for that size behind the count EmitArrayCount wrote at stk's top,
+// as a pointer, and the size put there once the elements are built up to the
+// top. Empty, and nothing to do, for an array that stores none here.
+inline string CodeGen::ReserveBytesWord(const string &stk, TypeExpr *at, const string &lenlv) {
+    if (!lenlv.empty() || !BytesWord(at->arr)) return {};
+    auto w = T();
+    L("uint8_t *", w, " = ", Top(stk), ";");
+    Bump(stk, cat(BytesWord(at->arr)));
+    return w;
+}
+
+inline void CodeGen::PatchBytesWord(const string &word, TypeExpr *at, const string &stk) {
+    if (word.empty()) return;
+    EmitBytesStore(at->arr, word, cat(Top(stk), " - (", word, " + ", BytesWord(at->arr), ")"));
+}
+
 // The count of an array of type at, n elements long, built at stk's top:
 // into the receiving count lenlv where the destination has one -- a
 // resizable's always, a variable array's in the element-run form -- and in
@@ -386,10 +412,15 @@ inline void CodeGen::ComputeRelRootMax() {
 }
 
 // Copies `n` elements of type `elem` from `src` (typed or byte pointer)
-// to the stack top.
+// to the stack top; `bytes`, where given, is the size they take.
 inline void CodeGen::EmitCopyElems(const string &stk, TypeExpr *elem, const string &src,
-                                   const string &n) {
-    if (IsFix(elem)) {
+                                   const string &n, const string &bytes) {
+    if (!bytes.empty()) {
+        auto sz = T();
+        L("int64_t ", sz, " = ", bytes, ";");
+        L("GS_MEMCPY(", Top(stk), ", ", src, ", (size_t)", sz, ");");
+        Bump(stk, sz);
+    } else if (IsFix(elem)) {
         auto esz = FixedSize(elem);
         L(CopyFn(), "(", Top(stk), ", ", src, ", (size_t)((", n, ") * ", esz, "));");
         Bump(stk, cat("(", n, ") * ", esz));
@@ -437,6 +468,7 @@ inline CodeGen::SrcElems CodeGen::GenSrcElems(Node *n) {
     L("int64_t ", nn, " = ", v.len, ";");
     r.elems = v.elems;
     r.n = nn;
+    r.bytes = v.bytes;
     return r;
 }
 
@@ -658,11 +690,11 @@ inline void CodeGen::ConstructFromLoc(Loc lv, TypeExpr *et, const string &stk,
 // own layout, which is the slot's where the two are one type, or as the
 // call's convention retargets it -- a resizable's or a variable array's
 // elements as a run counted into lenlv, a variable array behind the slot's
-// length prefix (EmitReprefix), a resizable function result behind a header
-// of its own for the caller to copy, a builtin's behind a variable array's
-// prefix (OpenRzDest, EmitStr). Any other array result (a runtime-capacity
-// limited one, say, or a variable one for such a slot) has a layout the
-// slot does not share.
+// length prefix (EmitReprefix), a resizable function result behind that
+// prefix too, or behind a header of its own for the caller to copy, a
+// builtin's behind a variable array's prefix (OpenRzDest, EmitStr). Any
+// other array result (a runtime-capacity limited one, say, or a variable
+// one for such a slot) has a layout the slot does not share.
 inline bool CodeGen::CallBuildsAt(Call *c, TypeExpr *rt, TypeExpr *et, const string &lenlv) {
     if (rt->kind != TY_ARRAY || et->kind != TY_ARRAY || TEq(rt, et)) return true;
     auto var = [](TypeExpr *t) { return t->arr->akind == A_VAR; };
@@ -683,6 +715,20 @@ inline void CodeGen::ConstructCall(Call *c, TypeExpr *et, const string &stk, Typ
         EmitCall(c, Dst { DK_LVALUE, cat("(*", p, ")"), et });
         return;
     }
+    // A resizable array for a variable array's slot: its elements are a run
+    // counted into a variable here, behind the prefix the count goes into.
+    if (c->builtin < 0 && !c->fvbody && rt0 && rt0->kind == TY_ARRAY && IsResz(rt0) &&
+        lenlv.empty() && et->kind == TY_ARRAY && et->arr->akind == A_VAR &&
+        TEq(rt0->arr->sub, et->arr->sub)) {
+        auto pref = T(), elems = T(), cnt = T();
+        L("uint8_t *", pref, " = ", Top(stk), ";");
+        Bump(stk, cat(PrefixBytes(et->arr)));
+        L("uint8_t *", elems, " = ", Top(stk), ";");
+        L("int64_t ", cnt, " = 0;");
+        EmitCall(c, Dst { DK_STACK, stk, rt0, cnt });
+        EmitPrefixPatch(pref, et->arr, stk, cnt, elems);
+        return;
+    }
     // A bytes-class result feeding a fixed-class slot (an array
     // constructing a static-capacity limited one, §4.2), or a slot of an
     // array kind it cannot be built in (CallBuildsAt), is built on a
@@ -698,8 +744,8 @@ inline void CodeGen::ConstructCall(Call *c, TypeExpr *et, const string &stk, Typ
         EmitRelStore(stk, slot, CallVal0(c, rets[0], slot), c->line);
         return;
     }
-    // A resizable result with no receiving header was built behind a
-    // temporary one: copy it into the slot as the slot's array kind.
+    // One landing in any other slot, with no receiving header, was built
+    // behind a temporary one: copy it into the slot as the slot's array kind.
     if (rt0 && IsResz(rt0) && rt0->kind == TY_ARRAY && lenlv.empty() &&
         et->kind == TY_ARRAY && !rets[0].empty()) {
         Loc lv;
@@ -841,7 +887,9 @@ inline void CodeGen::GenArrayFromLoc(Loc lv, TypeExpr *et, const string &stk, Li
     auto nn = T();
     L("int64_t ", nn, " = ", v.len, ";");
     EmitArrayCount(stk, et, lenlv, nn, true);
-    EmitCopyElems(stk, et->arr->sub, v.elems, nn);
+    auto word = ReserveBytesWord(stk, et, lenlv);
+    EmitCopyElems(stk, et->arr->sub, v.elems, nn, v.bytes);
+    PatchBytesWord(word, et, stk);
 }
 
 // Copies an existing resizable value (source location) to the stack top:
@@ -1304,6 +1352,7 @@ inline void CodeGen::GenArrayLit(ArrayLit *al, const string &stk, const string &
     }
     auto count = LitCount(al);
     EmitArrayCount(stk, et, lenlv, cat(count), false);
+    auto word = ReserveBytesWord(stk, et, lenlv);
     if (al->fillval) {
         FillScope fill(*this, al->fillval, elem);
         if (IsVarintT(elem)) {
@@ -1334,9 +1383,10 @@ inline void CodeGen::GenArrayLit(ArrayLit *al, const string &stk, const string &
             ind--;
             L("}");
         }
-        return;
+    } else {
+        for (auto e : al->elems) GenConstruct(e, stk, elem);
     }
-    for (auto e : al->elems) GenConstruct(e, stk, elem);
+    PatchBytesWord(word, et, stk);
 }
 
 // Does this literal name `self` directly? Such a literal has no static

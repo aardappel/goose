@@ -3025,7 +3025,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
             if (IsPendingArray(t)) pendingpools[t] = d;
         }
         if (!global) {
-            CheckCycleInit(d->type, cat("local ", d->name), fi, calls);
+            CheckCycleInit(d->type, cat("local ", d->name), fi, calls, d);
             vars.push_back(d);
             for (auto c : d->components) if (c) vars.push_back(c);
             GuardLinearArrays(vd, d);
@@ -3276,12 +3276,15 @@ inline void TypeCheck::CheckBindingRoot(VarDef *d, const Val &v, Node *at) {
 // argument in its parameter's slot (§7.2), so `var`, one of type t, has its
 // data stack taken before its initializer runs: a call into the recursive
 // cycle of frame fi there (JoinCycle counts them) keeps that stack across
-// the call, as one in the local's scope does (§7.8).
-inline void TypeCheck::CheckCycleInit(TypeExpr *t, const string &var, int fi, int calls) {
+// the call, as one in the local's scope does (§7.8), unless the stack is the
+// function's result's (HoldLocal, for `local`).
+inline void TypeCheck::CheckCycleInit(TypeExpr *t, const string &var, int fi, int calls,
+                                      VarDef *local) {
     if (frames[fi].cyclecalls == calls || !NeedsCycleStack(t)) return;
-    Error(frames[fi].cyclecall,
-          cat(FrameFnName(fi), " calls into its recursive cycle while initializing "
-              "non-fixed-size ", var, ", which is built in place (§7.8)"));
+    auto msg = cat(FrameFnName(fi), " calls into its recursive cycle while initializing "
+                   "non-fixed-size ", var, ", which is built in place (§7.8)");
+    if (local) HoldLocal(fi, local, msg);
+    else Error(frames[fi].cyclecall, msg);
 }
 
 // §4.4: which lvalues accept `=` after construction.

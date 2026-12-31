@@ -17,6 +17,8 @@ stdlib allocator against the existing `reusable` builtin with identical
 allocation policies and workloads; run it with `bench/slot_pool.py`.
 The [slice_pool comparison](slice_pool.md) covers first-fit span reuse,
 coalescing and relocation against `reusable[]`; run `bench/slice_pool.py`.
+The [nested growth comparison](nested_growth.md) sets trees held inline in one
+array against pools of linked nodes; run `bench/nested_growth.py`.
 
 The suite tests the effects of these features:
 
