@@ -224,7 +224,7 @@ bounds-check elimination is for indexing.
 ### 4.4 Saving and loading parent links
 
 Consider a tree stored as one root in a `T[>..]`, as in
-[`recursive_links.goose`](../../test/codegen/recursive_links.goose).
+`test/codegen/recursive_links.goose`.
 
 ```goose
 struct T { v: i64, up: T&<u32>?, sub: T[] }
