@@ -855,7 +855,9 @@ struct CodeGen {
     vector<string> dsttop0;              // gs_dst<i>'s top on entry, once needed.
 
     // A whole assignment of a resizable under way (§4.4): the array's stack,
-    // the top that empties it, and its count.
+    // the top that empties it, and its count. Or an element or a run of them
+    // being built past the end of one (§4.3), which the count, left empty
+    // here, does not take in yet: the top it started at.
     struct Abandon {
         string stk, base, lenlv;
     };
@@ -1062,6 +1064,9 @@ struct CodeGen {
     // Region -> "" for a loop, BLOCKREGION for a block, the stack for a
     // construction.
     vector<string> loopcons;
+    // The constructions a `return from` leaves (GenFromReturn): their stack may
+    // be its channel's, so its top stays in memory.
+    set<int> uncachedcons;
     static constexpr const char *BLOCKREGION = "{";
     bool InConsOf(const string &stk);
     int OpenRegion(const string &cons);
@@ -1090,6 +1095,7 @@ struct CodeGen {
     void PopSc();
     void EmitExitRestores(int to);
     void EmitAbandons(const CScope &s, int to, const string &valstk, bool prop);
+    void AbandonElems(const string &stk, int to);
     // The stack the value of the exit being emitted was landed on, which
     // GenExitValue sets and EmitExitRestores takes (EmitAbandons).
     string exitvalstk;

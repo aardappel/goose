@@ -810,6 +810,7 @@ inline vector<string> CodeGen::EmitPush(vector<Node *> &an, Line ln, bool nobc) 
         }
         // StoreElemAt's three cases, at the stack's top, which each moves
         // past the element.
+        Abandoning elemexit(*this, { lv.stk, cat("(uint8_t *)", e), "" });
         if (IsRelRef(elem))
             EmitRelStore(lv.stk, elem, ev, ln, RelValue(an[1]));
         else if (ev.empty()) GenConstruct(an[1], lv.stk, elem);
@@ -851,8 +852,10 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln, bool nobc) {
     auto fresh = Is<Call>(src) || IsCtl(src);
     if (ak != A_LIMITED) NoteLen(lv.stk, v.lenlv, lv.lenroot);
     if (fresh && asrun && ak != A_LIMITED) {
-        auto nn = T();
+        auto nn = T(), base = T();
         L("int64_t ", nn, " = 0;");
+        L("uint8_t *", base, " = ", Top(lv.stk), ";");
+        Abandoning runexit(*this, { lv.stk, base, "" });
         GenAny(src, Dst { DK_STACK, lv.stk, st, nn });
         L(v.lenlv, " += ", nn, ";");
         return;
@@ -864,6 +867,7 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln, bool nobc) {
         // elements belong to the appended run.
         auto base = T(), nn = T(), bytes = T();
         L("uint8_t *", base, " = ", Top(lv.stk), ";");
+        Abandoning runexit(*this, { lv.stk, base, "" });
         GenAny(src, Dst { DK_STACK, lv.stk, st });
         L("int64_t ", nn, " = *(gs_u32 *)(", base, " + 4);");
         L("int64_t ", bytes, " = ", nn, " * ", FixedSize(elem), ";");
@@ -880,8 +884,10 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln, bool nobc) {
     // one is, and copied.
     if (auto al = Is<ArrayLit>(src); al && (IsBytesT(elem) || HasRelRef(elem))) {
         if (IsBytesT(elem)) {
-            auto nn = T();
+            auto nn = T(), base = T();
             L("int64_t ", nn, " = 0;");
+            L("uint8_t *", base, " = ", Top(lv.stk), ";");
+            Abandoning runexit(*this, { lv.stk, base, "" });
             GenArrayLit(al, lv.stk, nn);
             L(v.lenlv, " += ", nn, ";");
             return;

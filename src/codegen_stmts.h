@@ -701,6 +701,7 @@ inline void CodeGen::GenExitValue(Node *val, int si) {
     auto d = cscopes[si].dst;
     if (d.k == DK_BRANCH) return GenBranch(val, d.when, d.s, d.exitscope);
     if (d.k != DK_STACK || !NrvoBoundAt(val, d.s, d.lenlv)) NoSelfRelCopy(val);
+    else AbandonElems(d.s, si);
     auto start = d.k == DK_STACK ? ExitStart(val, d.s, d.lenlv, cscopes[si].open0) : "";
     GenAny(val, d);
     if (!start.empty())
@@ -1041,6 +1042,7 @@ inline void CodeGen::GenNormalReturn(const vector<Node *> &vals) {
             if (direct) {
                 // Built at the destination; only the count (or the frame
                 // object) travels.
+                AbandonElems(dst, 0);
                 if (IsFrameObj(rt)) L("*gs_rl", i, " = ", HdrLv(id->vdef), ";");
                 else L("*gs_rl", i, " = ", HdrLv(id->vdef), ".len;");
                 continue;
@@ -1055,6 +1057,7 @@ inline void CodeGen::GenNormalReturn(const vector<Node *> &vals) {
                 // In place already. A resizable local's elements sit at
                 // the destination behind the length prefix reserved for
                 // them at its declaration; the count goes in there now.
+                AbandonElems(dst, 0);
                 if (IsResz(id->vdef->type)) EmitNrvoFinish(named->second);
                 continue;
             }
@@ -1158,39 +1161,56 @@ inline void CodeGen::GenFromReturn(Return *r) {
     auto &rets = t->rets;
     assert(r->vals.size() == rets.size() ||
            (r->vals.size() == 1 && Is<Call>(r->vals[0])));
+    // A channel may be on the stack of any construction this leaves.
+    for (auto id : loopstack)
+        if (!loopcons[id].empty() && loopcons[id] != BLOCKREGION &&
+            loopcons[id].compare(0, 3, "GS(") != 0) uncachedcons.insert(id);
     // The values land at the channels' tops, which is not where the target's
     // caller expects them when anything was built in its destination since:
     // the catch moves them down from here (EmitRfCheck).
+    // In a cycle, a call among the values may end in a return to another
+    // activation of the target, over the same channels: they are given what
+    // this one hands back only once all of it is there.
+    vector<pair<string, string>> late;
+    auto channel = [&](const string &chan, const string &ct) {
+        if (!t->incycle) return chan;
+        auto v = T();
+        L(ct, " ", v, ";");
+        late.push_back({ chan, v });
+        return v;
+    };
     for (size_t i = 0; i < rets.size(); i++)
         if (IsBytesT(rets[i]))
-            L("gs_fval_", tid, "_", i, " = ", Top(cat("gs_fdst_", tid, "_", i)), ";");
+            L(channel(cat("gs_fval_", tid, "_", i), "uint8_t *"), " = ",
+              Top(cat("gs_fdst_", tid, "_", i)), ";");
+    vector<string> lrets(rets.size());
+    for (size_t i = 0; i < rets.size(); i++) {
+        auto lret = cat("gs_lret_", tid, "_", i);
+        if (NeedsResultLocation(rets[i])) lrets[i] = cat("(*", lret, ")");
+        else if (IsResz(rets[i]) && !IsFrameObj(rets[i])) lrets[i] = channel(lret, "int64_t");
+        else if (IsResz(rets[i]) || IsFix(rets[i])) lrets[i] = channel(lret, CT(rets[i]));
+    }
     if (r->vals.size() == rets.size()) {
         for (size_t i = 0; i < rets.size(); i++) {
-            if (IsResz(rets[i]))
-                GenConstruct(r->vals[i], cat("gs_fdst_", tid, "_", i), rets[i],
-                             cat("gs_lret_", tid, "_", i));
-            else if (IsBytesT(rets[i]))
-                GenConstruct(r->vals[i], cat("gs_fdst_", tid, "_", i), rets[i]);
-            else {
-                auto dst = cat("gs_lret_", tid, "_", i);
-                if (NeedsResultLocation(rets[i])) dst = cat("(*", dst, ")");
-                GenAny(r->vals[i], Dst { DK_LVALUE, dst, rets[i] });
-            }
+            if (IsBytesT(rets[i]))
+                GenConstruct(r->vals[i], cat("gs_fdst_", tid, "_", i), rets[i], lrets[i]);
+            else
+                GenAny(r->vals[i], Dst { DK_LVALUE, lrets[i], rets[i] });
         }
     } else {
         // Forward one call's values into the channels.
         vector<Dst> chans;
         for (size_t i = 0; i < rets.size(); i++) {
-            auto stk = cat("gs_fdst_", tid, "_", i), lret = cat("gs_lret_", tid, "_", i);
-            if (NeedsResultLocation(rets[i])) lret = cat("(*", lret, ")");
-            if (IsResz(rets[i])) chans.push_back(Dst { DK_STACK, stk, rets[i], lret });
+            auto stk = cat("gs_fdst_", tid, "_", i);
+            if (IsResz(rets[i])) chans.push_back(Dst { DK_STACK, stk, rets[i], lrets[i] });
             else if (IsBytesT(rets[i])) chans.push_back(Dst { DK_STACK, stk });
-            else chans.push_back(Dst { DK_LVALUE, lret, rets[i] });
+            else chans.push_back(Dst { DK_LVALUE, lrets[i], rets[i] });
         }
         auto fixed = GenForward(Is<Call>(r->vals[0]), rets, chans);
         for (size_t i = 0; i < rets.size(); i++)
             if (!fixed[i].empty() && fixed[i] != chans[i].s) L(chans[i].s, " = ", fixed[i], ";");
     }
+    for (auto &[chan, v] : late) L(chan, " = ", v, ";");
     assert(curinfo && curinfo->hasrf);
     PropagateReturn(cat(tid));
 }

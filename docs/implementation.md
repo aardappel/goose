@@ -6437,7 +6437,8 @@ destination from its declaration on, and its return writes only the count.
 A return of any other value (`[]`, `str(...)`, a parameter, a call's
 result) keeps the local there, provided that building that value cannot
 reach the local (`MayReachLocal`: the value names neither the local nor a
-variable whose provenance may lead into it, and the local is not captured).
+variable whose provenance may lead into it, and makes no call where the local
+is captured).
 Such a value is an exit that finds the local in front of it (see **Exits**
 below). The local counts as a construction open on the destination from its
 declaration on, so the value is built behind the local's elements and moved
@@ -6473,11 +6474,15 @@ follow the value. That entry top is declared where the scope begins, once
 an exit needs it (`ScopeTop0`, `DstTop0`). An exit at statement level emits
 nothing more.
 
-**Abandoned whole assignments** (`Abandoning`, `EmitAbandons`). A whole
-assignment of a resizable puts its stack's top back at the array's base and
-builds the new contents there (§4.4). An exit taken while they are built
-leaves the array empty. While the right-hand side is emitted, the assignment
-registers the array's stack, base and count with the innermost scope
+**Abandoned pushes and whole assignments** (`Abandoning`, `EmitAbandons`). A
+whole assignment of a resizable puts its stack's top back at the array's base
+and builds the new contents there (§4.4). An exit taken while they are built
+leaves the array empty. An exit taken while an element is built for a `push`,
+or a run for an `append`, leaves the array as it was before (§4.3): its count
+is stored only once they are complete, and the top goes back to where it was.
+While the right-hand side, the element or the run is emitted, the statement
+registers the array's stack, that top and, for an assignment, the count with
+the innermost scope
 (`CScope::abandons`), and an exit leaving that scope (`EmitExitRestores`:
 a `return`, `break`, `continue`, a return leaving an inlined body, and a
 propagating `return from`) puts the top back at the base and the count at 0,
@@ -6485,7 +6490,10 @@ before any defer runs. The normal path emits nothing. The top cannot go back
 where a value was built after the array's partial contents on its stack: the
 exit's own value, or a `return from` value in flight. The array then lies in
 a destination the exit hands that value, a named result say, which the value
-leaves behind (§7.3), so it is left as it is. The stacks such a value may be
+leaves behind (§7.3), so it is left as it is. A return of the named result
+itself from inside an element being built for it keeps the array and drops
+only that element (`AbandonElems`, which looks no further out than the scope
+the return ends in). The stacks such a value may be
 on are the one the exit's value was landed on and, where the exit leaves the
 function, its destinations and the channels of the `return from` targets a
 propagation may be headed for (`gs_fdst_*`). The array's stack is compared
@@ -6568,6 +6576,10 @@ the checks, for measurement only.
 A fixed relative aggregate's `gs_lret` channel is a pointer to the target's
 receiving storage, saved and restored at target entry/exit. The nonlocal
 return constructs through it, and the catch has no value to copy.
+Where the target is in a recursive cycle, a call among the returned values may
+itself end in a return to another activation of it, over the same channels. The
+return then keeps its values in locals and stores them into the channels once
+all of them are there (`GenFromReturn`).
 A nonfixed value is built at its channel's top, which the return records
 first (`gs_fval_<id>_<i>`). The calls it unwinds may have built things
 there, in the destination that the target handed them: a named result, part
@@ -6973,7 +6985,9 @@ local, and the top is stored once after them (`MarkConsBegin`,
 `ConsRegion`). Nothing may grow or shrink that stack while the value is
 under construction (§3.10), so nothing else that names the stack moves its
 top meanwhile, and every call among the field initializers syncs the top,
-whatever the call reaches.
+whatever the call reaches. The exception is a `return ... from` among them,
+whose channel may be on that stack: the constructions it leaves are written
+through memory (`uncachedcons`).
 
 **Fills and stores.** `resize(n, v)` of a resizable fills the new slots
 through a cursor of its own and stores the top once. Where every

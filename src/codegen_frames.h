@@ -790,7 +790,9 @@ inline void CodeGen::MarkLoopEnd(int id) {
 // grow or shrink that stack while the value is under construction (§3.10,
 // growth during construction), so no other spelling of it moves its top
 // meanwhile, and a call among the fields' initializers syncs it whatever
-// the call reaches.
+// the call reaches. The one other spelling is the channel of a `return from`
+// among them, which has the top written through memory instead
+// (uncachedcons).
 inline int CodeGen::MarkConsBegin(const string &stk) {
     if (!markers || CacheableStk(stk) || InConsOf(stk)) return -1;
     return OpenRegion(stk);
@@ -805,6 +807,7 @@ inline CodeGen::TopCachePlan CodeGen::PlanTopCaches() {
     plan.fnlocals.resize(toporder.size());
     vector<int> fnwide(toporder.size(), 0);
     for (auto g : growth) {
+        if (uncachedcons.count(g.loop)) continue;
         if (g.loop < 0) fnwide[g.stk] = 1;
         else if (!plan.IsRegion(g.stk, g.loop)) plan.regions.push_back(g);
     }
@@ -1172,16 +1175,17 @@ inline void CodeGen::EmitExitRestores(int to) {
 }
 
 // An exit taken inside a whole assignment's right-hand side leaves the array
-// empty (§4.4): its top back at its base, its count 0. The top cannot go
-// back where the exit's own value, or a long-distance return's in flight,
-// was built after the array's partial contents on its stack: the array then
-// lies in a destination the exit hands that value, which leaves it behind
-// (§7.3), so it is left as it is. The stacks such a value may be on are the
-// one the exit's value was landed on, and where the exit leaves the
-// function, its destinations and those of the `return from` targets a
-// propagation may be headed for. A reference's stack may be any of those,
-// and is told apart at run time; two of the function's own stacks are
-// distinct, and none is a destination.
+// empty (§4.4): its top back at its base, its count 0. One taken inside an
+// element being built for an array leaves the array as it was before. The top
+// cannot go back where the exit's own value, or a long-distance return's in
+// flight, was built after the array's partial contents on its stack: the array
+// then lies in a destination the exit hands that value, which leaves it behind
+// (§7.3), so it is left as it is. The stacks such a value may be on are the one
+// the exit's value was landed on, and where the exit leaves the function, its
+// destinations and those of the `return from` targets a propagation may be
+// headed for. A reference's stack may be any of those, and is told apart at run
+// time; two of the function's own stacks are distinct, and none is a
+// destination.
 inline void CodeGen::EmitAbandons(const CScope &s, int to, const string &valstk, bool prop) {
     if (s.abandons.empty()) return;
     vector<string> held;
@@ -1211,12 +1215,23 @@ inline void CodeGen::EmitAbandons(const CScope &s, int to, const string &valstk,
             ind++;
         }
         L(Top(a.stk), " = ", a.base, ";");
-        L(a.lenlv, " = 0;");
+        if (!a.lenlv.empty()) L(a.lenlv, " = 0;");
         if (!cond.empty()) {
             ind--;
             L("}");
         }
     }
+}
+
+// A named result handed back, by an exit through scope `to`, from inside
+// elements being built for it on its destination stk: they are no part of it.
+inline void CodeGen::AbandonElems(const string &stk, int to) {
+    for (auto i = (size_t)to; i < cscopes.size(); i++)
+        for (auto &a : cscopes[i].abandons)
+            if (a.stk == stk && a.lenlv.empty()) {
+                L(TopW(stk), " = ", a.base, ";");
+                return;
+            }
 }
 
 // Allocates a data stack index; `forlocal` skips the statement scopes

@@ -383,6 +383,7 @@ inline void CodeGen::ResetFnState() {
     growth.clear();
     loopparent.clear();
     loopcons.clear();
+    uncachedcons.clear();
     loopstack.clear();
     markers = false;
     refstkexprs.clear();

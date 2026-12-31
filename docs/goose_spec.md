@@ -1510,6 +1510,10 @@ is not available before evaluating it, temporary construction for this
 capacity check is permitted. This exception concerns a bounded receiver;
 it does not permit staging an ordinary fresh result for a resizable one.
 
+An exit (`return`, `break`, `continue`) taken inside an element being
+pushed, or a run being appended, leaves the array with the elements it had
+before that call: what was built of the new one is no part of it.
+
 Copying an *already-constructed* value (an explicit `copy`, a by-value
 argument from fixed storage, or the repeated value of a fill) is an ordinary
 copy. The guarantee concerns fresh construction; §7.3 extends it to
