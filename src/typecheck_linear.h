@@ -588,9 +588,12 @@ inline bool TypeCheck::LinearAssign(Node *at, const LVal &lv, TypeExpr *target) 
 
 // A call whose callee may leave by a `return ... from` or a block's return
 // (FnSpec::needs) exits every function on the way to its target: none may
-// hold an unclaimed linear value across it.
+// hold an unclaimed linear value across it. Each caller also runs its
+// own deferred bodies on that exit, even when the callee was reused.
 inline void TypeCheck::CallMayPropagate(Node *at, FnSpec *spec, string_view name) {
-    if (!linearused || !reachable || !spec || spec->needs.empty()) return;
+    if (!reachable || !spec || spec->needs.empty()) return;
+    if (!deferbodies || !InDeferBody()) DeferShrinksLeaving(at, frames.back().scopebase);
+    if (!linearused) return;
     auto base = (int)vars.size();
     for (auto t : spec->needs)
         for (auto i = (int)frames.size() - 1; i >= 1; i--)

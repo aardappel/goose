@@ -25,7 +25,7 @@ struct ExpansionClone {
     vector<ExpansionArg> args;
     map<SFunction *, SFunction *> functions;
     string_view trace;
-    size_t *size = nullptr;
+    size_t *size = nullptr;  // Null for a deferred body cloned only to isolate its captures.
     function<void(Line, const string &)> error;
     const ExpansionArg *Find(int id) const {
         for (auto &a : args) if (a.binding == id) return &a;
@@ -39,7 +39,7 @@ struct ExpansionClone {
 inline Node *Node::Clone(Ast &ast) const {
     auto ctx = ast.expansionclone;
     if (ctx) {
-        if (++*ctx->size > ExpansionClone::MAXNODES)
+        if (ctx->size && ++*ctx->size > ExpansionClone::MAXNODES)
             ctx->error(line, cat("const for expansion exceeds ", ExpansionClone::MAXNODES, " generated nodes"));
         if (auto id = Is<Ident>(this)) {
             if (auto arg = ctx->Find(expansionbinding)) {
