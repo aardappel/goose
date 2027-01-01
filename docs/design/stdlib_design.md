@@ -24,8 +24,8 @@ reference, and written in readable Goose under `stdlib/`.
 
 The library is a set of modules that a program imports by name. `std` holds
 functions over scalars, arrays and strings: searching, sorting, heaps,
-hashing, random numbers, formatting and parsing. `dictionary`, `slot_pool` and
-`slice_pool` are its containers; `vec`, `mat`, `quat` and `math` its
+hashing, random numbers, formatting and parsing. `dictionary`, `deque`,
+`slot_pool` and `slice_pool` are its containers; `vec`, `mat`, `quat` and `math` its
 mathematics; `os`, `path` and `time` the machine around the program; `binary`,
 `base64`, `csv`, `json` and `regex` the external formats; `exception` a
 convention for errors that travel up the stack; and `ffi` the reading of
@@ -163,18 +163,6 @@ gives the text back for a number. The array of text only grows, so views of it
 stay valid. What to decide is whether the interner is the only container, with
 a program keeping its values in an array by number, or whether an owning
 dictionary with arbitrary values is worth having beside it.
-
-**A double-ended queue.** A queue written by hand as a growing array with a
-read position keeps every entry it ever held, as the breadth-first searches in
-`bench/kostya` do. A ring over one grow-shrink array takes space for the
-largest number of entries at one time. The wrap-around, and moving the wrapped
-part when the array grows, are easy to get wrong, which is the test for being
-in the library. It needs both ends to push and pop, an index from the front,
-and a view of the contents, which is two slices because the ring wraps. The
-view is invalidated by any change, which the checker enforces for a shrink but
-not for an overwrite of a reused slot, so the documentation has to say it.
-Elements are fixed-size and copyable. Elements that hold linear values would
-need the block forms that the pools use for them.
 
 **A set.** `dictionary<K, bool>` serves as one, at a cost of one byte per
 slot. A `set<K>` that is only a name for it needs a generic type alias, which
