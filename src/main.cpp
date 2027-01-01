@@ -2702,7 +2702,30 @@ int RunOnCompilerStack(const function<int()> &fn) {
 // limit; everywhere else it does nothing.
 extern "C" void gs_raise_main_stack(void);
 
+#ifdef __GLIBC__
+// The compile thread makes many small allocations and frees few of them. A
+// heap of its own would ask the kernel for every few pages it grows by, so
+// it shares the main one, which grows in large steps, and in huge pages
+// where the system gives them on request.
+static void TuneAllocator() {
+    constexpr uintptr_t STEP = (uintptr_t)64 << 20, HUGEPAGE = (uintptr_t)2 << 20;
+    mallopt(M_ARENA_MAX, 1);
+    mallopt(M_TOP_PAD, (int)STEP);
+    mallopt(M_TRIM_THRESHOLD, INT_MAX);
+    // The first block the heap has no room for makes it grow.
+    auto before = (uintptr_t)sbrk(0);
+    void *volatile block = malloc(128000);
+    free(block);
+    auto end = (uintptr_t)sbrk(0);
+    auto begin = (std::max(before, end - STEP) + HUGEPAGE - 1) & ~(HUGEPAGE - 1);
+    if (begin < end) madvise((void *)begin, end - begin, MADV_HUGEPAGE);
+}
+#endif
+
 int main(int argc, char **argv) {
+    #ifdef __GLIBC__
+        TuneAllocator();
+    #endif
     // Before anything that runs on this thread, including a JIT program,
     // whose runtime records the stack bounds from the limit in force then.
     gs_raise_main_stack();
