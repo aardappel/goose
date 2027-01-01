@@ -1374,6 +1374,16 @@ static int64_t gs_scan_pair_bytes(const uint8_t *p, int64_t np, const gs_byteset
     return -1;
 }
 
+/* Positions with p[i] in the set to out while it has room; the count it
+   wrote, so a full out can mean more hits follow. */
+static int64_t gs_scan_collect_bytes(const uint8_t *p, int64_t n, const gs_byteset *s,
+                                     int64_t *out, int64_t cap) {
+    int64_t cnt = 0;
+    for (int64_t i = 0; i < n && cnt < cap; i++)
+        if (s->members[p[i]]) out[cnt++] = i;
+    return cnt;
+}
+
 #if !defined(__TINYC__) && (defined(__x86_64__) || defined(_M_X64))
 #define GS_SCAN_SSE2 1
 #include <emmintrin.h>
@@ -1511,6 +1521,7 @@ typedef unsigned gs_bmask;
 #define GS_BMASK(v) ((unsigned)_mm_movemask_epi8(v))
 #define GS_BMASK_DROP(m, k) ((m) >> (k))
 #define GS_BMASK_FIRST(m) gs_ctz32(m)
+#define GS_BMASK_NEXT(m) ((m) & ((m) - 1))
 
 #ifdef GS_SCAN_AVX2
 /* clang and gcc end a function built for AVX2 with vzeroupper, which
@@ -1632,6 +1643,7 @@ static GS_INLINE uint64_t gs_bmask_neon(uint8x16_t v) {
 #define GS_BMASK(v) gs_bmask_neon(v)
 #define GS_BMASK_DROP(m, k) ((m) >> (4 * (k)))
 #define GS_BMASK_FIRST(m) (__builtin_ctzll(m) >> 2)
+#define GS_BMASK_NEXT(m) ((m) & ~(0xFULL << (4 * GS_BMASK_FIRST(m))))
 
 #else
 static void gs_scan_init(void) {}
@@ -1729,6 +1741,55 @@ static int64_t gs_scan_pair_blocks(const uint8_t *p, int64_t np, const gs_bytese
 }
 #undef GS_PAIR_K
 
+/* The block loop of a collect over n >= W positions, its arguments as
+   GS_ANY_LOOP_W's: the positions TEST finds go to out while it has room,
+   and the return is what was written. */
+#define GS_COLLECT_LOOP_W(TEST, W, LOAD, MASK)                                         \
+    int64_t i = 0, cnt = 0;                                                            \
+    for (; i + (W) <= n; i += (W)) {                                                   \
+        gs_bmask m = MASK(TEST(LOAD(p + i)));                                          \
+        while (m) {                                                                    \
+            if (cnt == cap) return cnt;                                                \
+            out[cnt++] = i + GS_BMASK_FIRST(m);                                        \
+            m = GS_BMASK_NEXT(m);                                                      \
+        }                                                                              \
+    }                                                                                  \
+    if (i < n) {                                                                       \
+        gs_bmask m = GS_BMASK_DROP(MASK(TEST(LOAD(p + n - (W)))), (W) - (n - i));      \
+        while (m) {                                                                    \
+            if (cnt == cap) return cnt;                                                \
+            out[cnt++] = i + GS_BMASK_FIRST(m);                                        \
+            m = GS_BMASK_NEXT(m);                                                      \
+        }                                                                              \
+    }                                                                                  \
+    return cnt;
+
+#define GS_COLLECT_LOOP(TEST) GS_COLLECT_LOOP_W(TEST, 16, GS_LOAD, GS_BMASK)
+
+static GS_INLINE int64_t gs_scan_collect_k(const uint8_t *p, int64_t n, const gs_byteset *s,
+                                           int64_t *out, int64_t cap, int ks) {
+    gs_bsm ms;
+    gs_bsm_init(&ms, s, 0);
+    GS_COLLECT_LOOP(GS_TEST_S)
+}
+
+static GS_SSSE3 int64_t gs_scan_collect_tables(const uint8_t *p, int64_t n, const gs_byteset *s,
+                                               int64_t *out, int64_t cap) {
+    gs_bsm ms;
+    gs_bsm_init(&ms, s, 1);
+    GS_COLLECT_LOOP(GS_TABLES_S)
+}
+
+static int64_t gs_scan_collect_blocks(const uint8_t *p, int64_t n, const gs_byteset *s,
+                                      int64_t *out, int64_t cap) {
+    switch (s->kind) {
+        case 1: return gs_scan_collect_k(p, n, s, out, cap, 1);
+        case 2: return gs_scan_collect_k(p, n, s, out, cap, 2);
+        case 3: return gs_scan_collect_k(p, n, s, out, cap, 3);
+        default: return gs_scan_collect_k(p, n, s, out, cap, 4);
+    }
+}
+
 #ifdef GS_SCAN_AVX2
 /* The 32-byte search, for n or np >= 32 on a CPU with AVX2. */
 #define GS_TEST32_S(x) gs_bsm32_test(&ms, ks, x)
@@ -1788,6 +1849,31 @@ static GS_AVX2 int64_t gs_scan_pair_blocks32(const uint8_t *p, int64_t np, const
     }
 }
 #undef GS_PAIR_K
+
+static GS_AVX2 GS_INLINE int64_t gs_scan_collect_k32(const uint8_t *p, int64_t n,
+                                                     const gs_byteset *s, int64_t *out,
+                                                     int64_t cap, int ks) {
+    gs_bsm32 ms;
+    gs_bsm32_init(&ms, s, 0);
+    GS_COLLECT_LOOP_W(GS_TEST32_S, 32, GS_LOAD32, GS_BMASK32)
+}
+
+static GS_AVX2 int64_t gs_scan_collect_tables32(const uint8_t *p, int64_t n, const gs_byteset *s,
+                                                int64_t *out, int64_t cap) {
+    gs_bsm32 ms;
+    gs_bsm32_init(&ms, s, 1);
+    GS_COLLECT_LOOP_W(GS_TABLES32_S, 32, GS_LOAD32, GS_BMASK32)
+}
+
+static GS_AVX2 int64_t gs_scan_collect_blocks32(const uint8_t *p, int64_t n, const gs_byteset *s,
+                                                int64_t *out, int64_t cap) {
+    switch (s->kind) {
+        case 1: return gs_scan_collect_k32(p, n, s, out, cap, 1);
+        case 2: return gs_scan_collect_k32(p, n, s, out, cap, 2);
+        case 3: return gs_scan_collect_k32(p, n, s, out, cap, 3);
+        default: return gs_scan_collect_k32(p, n, s, out, cap, 4);
+    }
+}
 #endif
 #endif
 
@@ -1837,6 +1923,39 @@ GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, int64_t 
     }
 #endif
     return gs_scan_pair_bytes(p, np, sa, d, sb);
+}
+
+/* The indexes of a search's hits, batched: one call where a caller would
+   otherwise call gs_scan_any per hit, its per-call setup and dispatch paid
+   once for them all. Writes up to cap of them to out and returns how many
+   it wrote, so a return of cap says more hits may follow, which a call on
+   what is left collects without rescanning these. */
+GS_API int64_t gs_scan_collect(const uint8_t *p, int64_t n, const void *set, int64_t *out,
+                               int64_t cap) {
+    const gs_byteset *s = (const gs_byteset *)set;
+    if (n <= 0 || cap <= 0) return 0;
+    if (s->kind == 0) {
+        if (!s->invert) return 0;
+        int64_t cnt = n < cap ? n : cap;
+        for (int64_t i = 0; i < cnt; i++) out[i] = i;
+        return cnt;
+    }
+#ifdef GS_SCAN_AVX2
+    if (n >= 32 && gs_cpu_avx2) {
+        int64_t r = s->kind != 5 ? gs_scan_collect_blocks32(p, n, s, out, cap)
+                                 : gs_scan_collect_tables32(p, n, s, out, cap);
+        GS_AVX2_END();
+        return r;
+    }
+#endif
+#ifdef GS_SCAN_SSE2
+    if (n >= 16 && s->kind != 5) return gs_scan_collect_blocks(p, n, s, out, cap);
+    if (n >= 16 && gs_cpu_ssse3) return gs_scan_collect_tables(p, n, s, out, cap);
+#elif defined(GS_SCAN_NEON)
+    if (n >= 16) return s->kind != 5 ? gs_scan_collect_blocks(p, n, s, out, cap)
+                                   : gs_scan_collect_tables(p, n, s, out, cap);
+#endif
+    return gs_scan_collect_bytes(p, n, s, out, cap);
 }
 
 /* The 64 MB of CMakeLists.txt's goose_main_stack. Linux does not reserve the
