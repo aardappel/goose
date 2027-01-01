@@ -723,8 +723,15 @@ static string LanesFor(const string &code) {
 // hash of the runtime's text, which names the runtime's entry point.
 string RuntimeVersion() {
     uint64_t h = 14695981039346656037ull;
-    for (auto &rf : runtime_files)
-        for (auto c : string_view(rf.text)) h = (h ^ (uint8_t)c) * 1099511628211ull;
+    for (auto &rf : runtime_files) {
+        string_view text = rf.text;
+        for (size_t i = 0; i < text.size(); i += 8) {
+            uint64_t word = 0;
+            memcpy(&word, text.data() + i, min(text.size() - i, (size_t)8));
+            h = (h ^ word) * 1099511628211ull;
+            h ^= h >> 32;
+        }
+    }
     char buf[17];
     snprintf(buf, sizeof(buf), "%012llx", (unsigned long long)(h >> 16));
     return buf;
