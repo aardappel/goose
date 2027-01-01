@@ -24,8 +24,9 @@ reference, and written in readable Goose under `stdlib/`.
 
 The library is a set of modules that a program imports by name. `std` holds
 functions over scalars, arrays and strings: searching, sorting, heaps,
-hashing, random numbers, formatting and parsing. `dictionary`, `deque`,
-`slot_pool` and `slice_pool` are its containers; `vec`, `mat`, `quat` and `math` its
+hashing, random numbers, formatting and parsing. Its containers are
+`dictionary` and `string_interner` (both in the `dictionary` module),
+`deque`, `slot_pool` and `slice_pool`; `vec`, `mat`, `quat` and `math` are its
 mathematics; `os`, `path` and `time` the machine around the program; `binary`,
 `base64`, `csv`, `json` and `regex` the external formats; `exception` a
 convention for errors that travel up the stack; and `ffi` the reading of
@@ -150,19 +151,9 @@ declaration own several arrays that grow independently. The two pools are
 built on it, and it makes containers possible that used to need two variables
 from the program.
 
-**An owner for string keys.** A `dictionary<u8[:], V>` keys on slices of text
-that something else has to keep alive. When the text is a buffer that is
-reused, such as a line read from standard input, the program needs a second
-array for the keys it wants to keep, and has to copy each new key there
-exactly once. The alternative, a fixed key such as `u8[..16]`, limits the
-length: `samples/17_calc.goose` does this and reports "name too long" for a
-longer variable name. A root struct can own the text and the table. The
-candidate is an interner, which gives each distinct string a small number: it
-copies a string the first time, answers with the same number after that, and
-gives the text back for a number. The array of text only grows, so views of it
-stay valid. What to decide is whether the interner is the only container, with
-a program keeping its values in an array by number, or whether an owning
-dictionary with arbitrary values is worth having beside it.
+**An owner for string keys.** Is an owning dictionary with arbitrary values
+worth having beside `string_interner`, or should programs keep their values in
+an array indexed by the interned ID?
 
 **A set.** `dictionary<K, bool>` serves as one, at a cost of one byte per
 slot. A `set<K>` that is only a name for it needs a generic type alias, which
