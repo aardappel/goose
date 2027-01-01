@@ -2544,7 +2544,8 @@ inline FnSpec *TypeCheck::CycleHead(FnSpec *s) {
 // in progress. Every frame from that member inward is inside a call into the
 // cycle, or is making this one, so it joins the cycle. A non-fixed-size
 // variable any of them has in scope keeps its data stack across that call,
-// which would take a stack per activation: an error at the frame's call.
+// which would take a stack per activation: an error at the frame's call,
+// unless the stack is the one the function's result goes to (HoldLocal).
 inline void TypeCheck::JoinCycle(FnSpec *spec, Node *callnode) {
     auto head = CycleHead(spec);
     auto fi = FrameOfSpec(head);
@@ -2584,14 +2585,77 @@ inline void TypeCheck::JoinCycle(FnSpec *spec, Node *callnode) {
                       cat(FrameFnName(i), " calls into its recursive cycle while by-value "
                           "non-fixed-size parameter ", v->name, " is in scope, as it is for "
                           "the whole body (§7.8): take it by reference or as a slice"));
-            Error(frames[i].cyclecall,
-                  cat(FrameFnName(i), " calls into its recursive cycle while non-fixed-size "
-                      "local ", v->name, " (declared at ", Where(v->line), ") is in scope "
-                      "(§7.8): end its scope before the call"));
+            HoldLocal(i, v,
+                      cat(FrameFnName(i), " calls into its recursive cycle while non-fixed-size "
+                          "local ", v->name, " (declared at ", Where(v->line), ") is in scope "
+                          "(§7.8): end its scope before the call"));
         }
     }
     for (auto i = fi; i <= last; i++) CycleCallTemps(i, callnode);
     CycleCallResult(spec, callnode);
+}
+
+// The non-fixed-size local v of frame fi holds a data stack across a call
+// into the frame's recursive cycle. That is the stack the function was given
+// for its result where v is the local it returns (§7.3), which the body
+// tells only once all of it is checked: `error` waits until then
+// (ResultLocals). What a function value's body declares is never a result.
+inline void TypeCheck::HoldLocal(int fi, VarDef *v, string error) {
+    auto &f = frames[fi];
+    if (!f.spec || !f.sf || f.isfunval || f.isdefault) Error(f.cyclecall, error);
+    for (auto &h : f.heldlocals) if (h.v == v) return;
+    f.heldlocals.push_back({ v, f.cyclecall, std::move(error) });
+}
+
+// Each local that spec's body, frame f's, held across a call into its cycle
+// must be a result built where the caller wants it, as codegen builds it
+// (DetectNrvo): the local every return hands back, of the result's own type,
+// or a resizable array of the elements of a variable-array result.
+inline void TypeCheck::ResultLocals(FnSpec *spec, Frame &f) {
+    for (auto &h : f.heldlocals) {
+        auto inplace = false;
+        string why;   // It is a result, and yet not built there.
+        for (size_t j = 0; j < spec->rets.size() && !inplace; j++) {
+            auto rt = spec->rets[j], t = h.v->type;
+            if (ClassOf(rt) == SC_FIXED) continue;
+            auto run = IsArrayKind(rt, A_VAR) && t->kind == TY_ARRAY &&
+                       ClassOf(t) == SC_RESIZABLE && TypeEq(t->arr->sub, rt->arr->sub);
+            if (!run && !TypeEq(t, rt)) continue;
+            NamedResultStop ns;
+            inplace = goose::NamedResultOf(spec->body, spec->sf, spec->rets.size(), j, &ns) == h.v;
+            if (ns.local == h.v) why = ns.why;
+        }
+        if (inplace) continue;
+        if (!why.empty())
+            Error(h.at, cat(h.error, "; it is not built where the result goes either: ", why,
+                            " (§7.3)"));
+        Error(h.at, cat(h.error, any_of(spec->rets.begin(), spec->rets.end(),
+                                        [&](TypeExpr *rt) { return ClassOf(rt) != SC_FIXED; })
+                                     ? "; only the local every return hands back may be, as "
+                                       "it is built where the result goes" : ""));
+    }
+}
+
+// Whether a call's value of type `from` is built where a `to` it was adapted
+// to goes, rather than in a temporary the slot is filled from: codegen's
+// CallBuildsAt and GenAdtAdapted. A fixed-size one is a C value, which takes
+// no data stack.
+inline bool TypeCheck::LandsAs(TypeExpr *from, TypeExpr *to) {
+    if (ClassOf(from) == SC_FIXED || TopConstEq(from, to)) return true;
+    if (ClassOf(to) == SC_FIXED) return false;
+    if (from->kind == TY_ARRAY && to->kind == TY_ARRAY)
+        return from->arr->akind != A_LIMITED && to->arr->akind != A_LIMITED &&
+               TopConstEq(from->arr->sub, to->arr->sub);
+    return from->kind == TY_VARIANT && to->kind == TY_ENUM && to->enu->varmode;
+}
+
+// The same of n, checked and adapted to the slot of a literal it is for. Only
+// a call has a value of another type than its slot's.
+inline bool TypeCheck::LandsInPlace(Node *n) {
+    auto c = Is<Call>(n);
+    if (!c || c->builtin == B_COPY || !c->exprtype) return true;
+    auto from = c->fvbody ? c->fvbody->exprtype : c->rettypes.empty() ? nullptr : c->rettypes[0];
+    return !from || LandsAs(from, c->exprtype);
 }
 
 // The value of n, just checked by the innermost frame (CheckV). One of
@@ -2603,7 +2667,8 @@ inline void TypeCheck::JoinCycle(FnSpec *spec, Node *callnode) {
 // literal, or the text print or str renders -- was under construction while
 // its parts were checked, on such a stack, so a call into the cycle among
 // them (the frame counts them, JoinCycle) held that stack across the call.
-// Not so format, whose text goes into the storage it is given. A block's
+// Not so a literal built in place, whose parts are built there too, nor
+// format, whose text goes into the storage it is given. A block's
 // value is built at its call's destination, which codegen takes before the
 // block's arguments and body run (EmitFvCall), so the calls into the cycle
 // among them hold it unless it is in place.
@@ -2628,10 +2693,19 @@ inline void TypeCheck::NoteTemp(Node *n, const Val &v, int cyclecalls) {
     if (auto c = Is<Call>(n)) {
         if (c->builtin == B_PRINT) where = "the arguments of print(...), whose text";
         else if (c->builtin == B_STR) where = "the arguments of str(...), whose text";
-    } else if (nonfixed && Is<ArrayLit>(n)) {
-        where = "a non-fixed-size array literal, which";
-    } else if (nonfixed && Is<StructLit>(n)) {
-        where = "a non-fixed-size struct literal, which";
+    } else if (Is<ArrayLit>(n) || Is<StructLit>(n)) {
+        ForOperands(n, [&](Node *ch, HoldKind) {
+            if (!LandsInPlace(ch))
+                Error(ch, cat(FrameFnName(fi), " calls into its recursive cycle inside a literal "
+                              "with ", ExprStr(ch), " in it, whose non-fixed-size result would "
+                              "land in a temporary, holding a data stack across the call (§7.8): "
+                              "return it as the type of the slot it is for"));
+        });
+        auto &path = StateOf(fi).nodepath;
+        auto k = (int)path.size() - 1;
+        if (nonfixed && !(k >= 0 && path[k].node == n && BuiltInPlace(fi, k, { v.type })))
+            where = Is<ArrayLit>(n) ? "a non-fixed-size array literal, which"
+                                    : "a non-fixed-size struct literal, which";
     }
     if (!where) return;
     Error(frames[fi].cyclecall,
@@ -2659,6 +2733,13 @@ inline Node *TypeCheck::FindTemp(Node *n, bool self) {
     if (auto b = Is<Binary>(n); b && (b->op == T_ANDAND || b->op == T_OROR))
         return FindTemp(b->left);
     Node *found = nullptr;
+    // A literal's parts are built where it is.
+    if (Is<ArrayLit>(n) || Is<StructLit>(n)) {
+        ForOperands(n, [&](Node *ch, HoldKind) {
+            if (!found) found = FindTemp(ch, !LandsInPlace(ch));
+        });
+        return found;
+    }
     n->Children([&](Node *ch) { if (!found) found = FindTemp(ch); });
     return found;
 }
@@ -2673,16 +2754,17 @@ inline Node *TypeCheck::FindTemp(Node *n, bool self) {
 // data stack of the calling activation, so the call would take a stack per
 // activation for it (§7.8). An operand its parent builds in place -- a
 // returned value, a local's initializer, an assigned value, a pushed or
-// appended element -- is no temporary itself, though what it evaluated may
-// be.
+// appended element, a part of a literal, which itself has to be (NoteTemp) --
+// is no temporary itself, though what it evaluated may be.
 inline void TypeCheck::CycleCallTemps(int fi, Node *callnode) {
     auto &path = StateOf(fi).nodepath;
     for (size_t k = 0; k < path.size(); k++) {
         auto &e = path[k];
         if (e.frame != fi) continue;
         auto n = e.node;
-        auto inplace = [&](int at) {
+        auto inplace = [&](int at, Node *ch) {
             if (Is<Return>(n) || Is<VarDecl>(n)) return true;
+            if (Is<ArrayLit>(n) || Is<StructLit>(n)) return LandsInPlace(ch);
             if (auto a = Is<Assign>(n)) return at == 1 && a->op == T_ASSIGN;
             auto c = Is<Call>(n);
             return c && (c->builtin == B_PUSH || c->builtin == B_APPEND) && at == 1;
@@ -2693,7 +2775,7 @@ inline void TypeCheck::CycleCallTemps(int fi, Node *callnode) {
         ForOperands(n, [&](Node *ch, HoldKind) {
             auto at = i++;
             if (t || at >= e.pos) return;
-            t = FindTemp(ch, !inplace(at));
+            t = FindTemp(ch, !inplace(at, ch));
             direct = t == ch && n == callnode;
         });
         if (!t && k + 1 < path.size()) {
@@ -2763,8 +2845,9 @@ inline void TypeCheck::CycleCallResult(FnSpec *spec, Node *callnode) {
 // destination is the caller's, the value being the whole value of a return
 // of the same result types (forwarded, codegen GenNormalReturn, or built in
 // a long-distance return's channels, GenFromReturn), reached through the
-// constructs whose value it is (a block's tail, a branch, a break's value);
-// resizable storage the value is pushed or appended into, built in place at
+// constructs whose value it is (a block's tail, a branch, a break's value),
+// or as a part of a literal that is such a value (whose own check, NoteTemp,
+// asks the rest); resizable storage the value is pushed or appended into, built in place at
 // its top (which §1.3(4) then rejects where the callee grows that storage,
 // as every function of a cycle appending into it does); or a local being
 // initialized, which CheckCycleInit reports. An assignment's value is one
@@ -2775,7 +2858,9 @@ inline void TypeCheck::CycleCallResult(FnSpec *spec, Node *callnode) {
 // default's in the argument or field taking it.
 inline bool TypeCheck::BuiltInPlace(int fi, int k, const vector<TypeExpr *> &rets) {
     auto &path = StateOf(fi).nodepath;
+    auto part = false;
     auto returned = [&](FnSpec *target, size_t at, size_t count) {
+        if (part) return true;
         if (!target || !target->retsknown) return false;
         if (count == 1 && rets.size() > 1) {
             // A single call forwarding every result (§7.1).
@@ -2784,7 +2869,8 @@ inline bool TypeCheck::BuiltInPlace(int fi, int k, const vector<TypeExpr *> &ret
                 if (!TypeEq(rets[r], target->rets[r])) return false;
             return true;
         }
-        return rets.size() == 1 && at < target->rets.size() && TypeEq(rets[0], target->rets[at]);
+        return rets.size() == 1 && at < target->rets.size() &&
+               LandsAs(rets[0], target->rets[at]);
     };
     auto exiting = false;
     for (k--; k >= 0; k--) {
@@ -2806,6 +2892,7 @@ inline bool TypeCheck::BuiltInPlace(int fi, int k, const vector<TypeExpr *> &ret
         if (auto ie = Is<IfExpr>(parent)) { if (child != ie->cond) continue; return false; }
         if (auto m = Is<MatchExpr>(parent)) { if (child != m->scrutinee) continue; return false; }
         if (Is<EarlyBlock>(parent) || Is<LoopExpr>(parent)) continue;
+        if (Is<ArrayLit>(parent) || Is<StructLit>(parent)) { part = true; continue; }
         if (auto r = Is<Return>(parent)) {
             size_t at = 0;
             while (at < r->vals.size() && r->vals[at] != child) at++;
@@ -3071,16 +3158,17 @@ inline string TypeCheck::CycleStoreError(VarDef *root, const string &more) {
 // entries, outermost first: step(i) is a (function, specialization) pair,
 // with no function for a function value's body, which `from` cannot name.
 // The innermost call on it of a function the return names must be t (§7.9),
-// and every specialization after it lies between them, needing t as well.
+// and every specialization after it lies between them, needing t as well. On
+// the path of a function nothing calls there may be none (`uncalled`).
 template<typename F>
 void TypeCheck::NeedOnPath(FnSpec *spec, FnSpec::Need need, Node *at, int n, F step) {
-    auto t = need.target;
     auto found = n - 1;
     while (found >= 0 && !need.Names(step(found).first)) found--;
-    if (found < 0)
-        Error(at, cat("call to ", spec->sf->name, " requires an enclosing call of ", t->sf->name,
-                      " (it does `return ... from ", t->sf->name, "`)"));
-    if (step(found).second != t)
+    auto name = need.named->front()->name;
+    if (found < 0 && !uncalled)
+        Error(at, cat("call to ", spec->sf->name, " requires an enclosing call of ", name,
+                      " (it does `return ... from ", name, "`)"));
+    if (found >= 0 && step(found).second != need.target)
         Error(at, "recursive call changes the enclosing specialization of a long-distance return");
     for (auto i = found + 1; i < n; i++) AddNeed(step(i).second, need);
 }
@@ -3276,12 +3364,10 @@ inline void TypeCheck::CheckExport(SFunction *sf) {
         if (!p.type) fail(cat("parameter ", p.name, " needs a type"));
         if (p.defaultval) fail(cat("parameter ", p.name, " cannot have a default"));
     }
-    set<string_view> names = { sf->name };
-    auto foreign = false;
-    if (sf->body) ScanForeignFrom(sf->body, names, foreign);
-    // Or one in a function it calls, checked inside a Goose call of the target.
-    for (auto sp : sf->specs) foreign = foreign || !sp->needs.empty();
-    if (foreign) fail("cannot use return ... from across the C boundary");
+    for (auto sp : sf->specs)
+        if (!sp->failed && !sp->neednames.empty())
+            fail(cat("cannot use return ... from across the C boundary: it must be within a call "
+                     "of ", sp->neednames[0].named->front()->name));
     if (sf->specs.size() != 1)
         fail("could not resolve one concrete function signature");
     auto spec = sf->specs[0];
@@ -3866,6 +3952,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         auto nscopes = scopes.size(), nvars = vars.size(), nlocalfns = localfns.size();
         auto ntypechain = typechain.size(), nlater = laterpointees.size();
         auto building = typesbuilding;
+        auto wasrecursing = recursing;
         auto savefit = fitnode;
         try {
             // The body: statements plus a value-producing tail (treated
@@ -3926,6 +4013,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
             typechain.resize(ntypechain);
             laterpointees.resize(nlater);
             typesbuilding = building;
+            recursing = std::move(wasrecursing);
             fitnode = savefit;
             reachable = false;
         }
@@ -3951,6 +4039,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     if (sf->coro && spec->rets.empty()) spec->rets = { ast.booltype };
     spec->retsknown = true;   // Where no return settled them: none, void.
     if (!abandoned) {
+        ResultLocals(spec, frames[fi]);
         NamedResultCopyWarning(spec);
         CheckNamedResultUses(spec);
     }
@@ -4358,9 +4447,20 @@ inline void TypeCheck::CheckReturn(Return *r) {
             if (frames[i].isfunval || !frames[i].sf) continue;
             for (auto t : targets) if (frames[i].sf == t) tf = i;
         }
-        if (tf < 0)
+        if (tf < 0 && !uncalled)
             Error(r, cat("return from ", r->from, ": no enclosing call of ", r->from,
                          " on this compile-time call path"));
+        if (tf < 0) {
+            // What the target returns is not known before there is a call of
+            // it, so neither is what the values here have to be. The null
+            // target matches no call, so a call path with one of it checks
+            // this body anew (GetOrCreateSpec).
+            FnSpec::Need need { nullptr, &*fnsets.insert(targets).first };
+            for (auto &f : frames) AddNeed(f.spec, need);
+            r->vals.clear();
+            reachable = false;
+            return;
+        }
     } else if (frames.back().isfunval) {
         // One written in a global initializer or a default has none.
         auto named = NamedSpec(frames.back().lexspec);

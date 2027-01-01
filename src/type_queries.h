@@ -42,11 +42,11 @@ private:
                 return Visit(t->arr->sub, seen);
             case TY_STRUCT: {
                 auto i = t->struc->inst;
-                return i && i->validated && all(t->struc->args) && all(i->ftypes);
+                return i && i->validated && !i->pending && all(t->struc->args) && all(i->ftypes);
             }
             case TY_ENUM: {
                 auto i = t->enu->inst;
-                if (!i || !i->validated || !all(t->enu->args)) return false;
+                if (!i || !i->validated || i->pending || !all(t->enu->args)) return false;
                 for (auto &fs : i->vftypes) if (!all(fs)) return false;
                 return true;
             }

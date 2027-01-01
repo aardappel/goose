@@ -724,6 +724,10 @@ inline bool CodeGen::InConsOf(const string &stk) {
     return false;
 }
 
+inline void CodeGen::ShareConsTop(const string &stk) {
+    for (auto id : loopstack) if (loopcons[id] == stk) uncachedcons.insert(id);
+}
+
 // The lvalue for a stack's top, emitted as a placeholder: which form it
 // takes here depends on the regions, and those are only known once the
 // whole body is. A stack no class caches has one only inside a
@@ -790,7 +794,8 @@ inline void CodeGen::MarkLoopEnd(int id) {
 // grow or shrink that stack while the value is under construction (§3.10,
 // growth during construction), so no other spelling of it moves its top
 // meanwhile, and a call among the fields' initializers syncs it whatever
-// the call reaches.
+// the call reaches. Where an exit can name the same stack through a
+// reference or a `return from` channel, its top stays in memory (uncachedcons).
 inline int CodeGen::MarkConsBegin(const string &stk) {
     if (!markers || CacheableStk(stk) || InConsOf(stk)) return -1;
     return OpenRegion(stk);
@@ -805,6 +810,7 @@ inline CodeGen::TopCachePlan CodeGen::PlanTopCaches() {
     plan.fnlocals.resize(toporder.size());
     vector<int> fnwide(toporder.size(), 0);
     for (auto g : growth) {
+        if (uncachedcons.count(g.loop)) continue;
         if (g.loop < 0) fnwide[g.stk] = 1;
         else if (!plan.IsRegion(g.stk, g.loop)) plan.regions.push_back(g);
     }
@@ -1157,11 +1163,10 @@ inline void CodeGen::PopSc() {
     cscopes.pop_back();
 }
 
-// Restores for exiting down to (and including) scope index `to`.
-inline void CodeGen::EmitExitRestores(int to) {
+// Restores for exiting down to (and including) scope index `to`, with the
+// exit's own value, if it has one, landed on valstk (GenExitValue).
+inline void CodeGen::EmitExitRestores(int to, const string &valstk) {
     // A defer body run below may take exits of its own.
-    auto valstk = std::move(exitvalstk);
-    exitvalstk.clear();
     auto prop = propagating;
     for (auto i = (int)cscopes.size() - 1; i >= to; i--) {
         EmitAbandons(cscopes[i], to, valstk, prop);
@@ -1172,16 +1177,17 @@ inline void CodeGen::EmitExitRestores(int to) {
 }
 
 // An exit taken inside a whole assignment's right-hand side leaves the array
-// empty (§4.4): its top back at its base, its count 0. The top cannot go
-// back where the exit's own value, or a long-distance return's in flight,
-// was built after the array's partial contents on its stack: the array then
-// lies in a destination the exit hands that value, which leaves it behind
-// (§7.3), so it is left as it is. The stacks such a value may be on are the
-// one the exit's value was landed on, and where the exit leaves the
-// function, its destinations and those of the `return from` targets a
-// propagation may be headed for. A reference's stack may be any of those,
-// and is told apart at run time; two of the function's own stacks are
-// distinct, and none is a destination.
+// empty (§4.4): its top back at its base, its count 0. One taken inside an
+// element being built for an array leaves the array as it was before. The top
+// cannot go back where the exit's own value, or a long-distance return's in
+// flight, was built after the array's partial contents on its stack: the array
+// then lies in a destination the exit hands that value, which leaves it behind
+// (§7.3), so it is left as it is. The stacks such a value may be on are the one
+// the exit's value was landed on, and where the exit leaves the function, its
+// destinations and those of the `return from` targets a propagation may be
+// headed for. A reference's stack may be any of those, and is told apart at run
+// time; two of the function's own stacks are distinct, and none is a
+// destination.
 inline void CodeGen::EmitAbandons(const CScope &s, int to, const string &valstk, bool prop) {
     if (s.abandons.empty()) return;
     vector<string> held;
@@ -1207,14 +1213,32 @@ inline void CodeGen::EmitAbandons(const CScope &s, int to, const string &valstk,
         for (auto &h : held)
             if (!own(h) || !own(a.stk)) Append(cond, cond.empty() ? "" : " && ", a.stk, " != ", h);
         if (!cond.empty()) {
+            // The exit may already have written this top through another
+            // name. Flushing a construction's local would overwrite it.
+            ShareConsTop(a.stk);
             L("if (", cond, ") {");
             ind++;
         }
         L(Top(a.stk), " = ", a.base, ";");
-        L(a.lenlv, " = 0;");
+        if (!a.lenlv.empty()) L(a.lenlv, " = 0;");
         if (!cond.empty()) {
             ind--;
             L("}");
+        }
+    }
+}
+
+// A named result handed back, by an exit through scope `to`, from inside
+// elements being built for it on its destination stk: they are no part of it.
+inline void CodeGen::AbandonElems(const string &stk, int to) {
+    // The push may be through a reference to the result. Restore the
+    // outermost matching base last, before measuring the returned bytes.
+    for (auto i = (int)cscopes.size() - 1; i >= to; i--) {
+        auto &as = cscopes[i].abandons;
+        for (auto it = as.rbegin(); it != as.rend(); ++it) {
+            if (!it->lenlv.empty()) continue;
+            if (it->stk == stk) L(TopW(stk), " = ", it->base, ";");
+            else L("if (", it->stk, " == ", stk, ") ", TopW(stk), " = ", it->base, ";");
         }
     }
 }

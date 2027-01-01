@@ -7186,9 +7186,49 @@ GS_API int64_t gs_os_clock_ns(void) {
 }
 
 )GSRT"
+R"GSRT(#ifdef _WIN32
+typedef HANDLE (WINAPI *gs_os_create_timer_ex)(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);
+typedef BOOL (WINAPI *gs_os_set_timer)(HANDLE, const LARGE_INTEGER *, LONG, PVOID, PVOID, BOOL);
+#endif
+
+)GSRT"
 R"GSRT(GS_API void gs_os_sleep_ms(int64_t ms) {
     if (ms <= 0) return;
 #ifdef _WIN32
+    /* Prefer a Windows 10 1803+ high-resolution waitable timer so short sleeps
+       do not overshoot by the default 15.6 ms system tick without altering the
+       global timer period via timeBeginPeriod. Look up both kernel32 functions
+       dynamically so TinyCC and older SDKs need no extra headers or imports. */
+    static PVOID volatile create_fn, set_fn;
+    static LONG volatile timer_init;
+    if (!InterlockedCompareExchange(&timer_init, 0, 0)) {
+        HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+        if (k32) {
+            PVOID c = (PVOID)GetProcAddress(k32, "CreateWaitableTimerExW");
+            PVOID s = (PVOID)GetProcAddress(k32, "SetWaitableTimer");
+            if (c && s) {
+                InterlockedExchangePointer(&create_fn, c);
+                InterlockedExchangePointer(&set_fn, s);
+            }
+        }
+        InterlockedExchange(&timer_init, 1);
+    }
+    gs_os_create_timer_ex create_timer = (gs_os_create_timer_ex)InterlockedCompareExchangePointer(&create_fn, NULL, NULL);
+    gs_os_set_timer set_timer = (gs_os_set_timer)InterlockedCompareExchangePointer(&set_fn, NULL, NULL);
+    if (create_timer && set_timer && ms <= 1000000000LL) {
+        /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (0x2), TIMER_ALL_ACCESS (0x1F0003). */
+        HANDLE t = create_timer(NULL, NULL, 0x00000002u, 0x001F0003u);
+        if (t) {
+            LARGE_INTEGER due;
+            due.QuadPart = -ms * 10000LL;
+            if (set_timer(t, &due, 0, NULL, NULL, FALSE)) {
+                WaitForSingleObject(t, INFINITE);
+                CloseHandle(t);
+                return;
+            }
+            CloseHandle(t);
+        }
+    }
     /* Sleep takes 32 bits, the largest of them meaning INFINITE: a longer
        sleep goes in parts. */
     while (ms > 0) {

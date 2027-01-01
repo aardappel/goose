@@ -607,9 +607,8 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             // (including its unsigned comparison for negative/large indices),
             // unless it is proven.
             auto x = GenPure(an[1]);
-            auto i = T();
-            if (c->nobc) L("int64_t ", i, " = ", x, ";");
-            else L("int64_t ", i, " = GS_IDX(", x, ", ", lv.lenlv, ", ", LocArgs(ln, AB_INDEX), ");");
+            auto i = Checked("int64_t", c->nobc ? x : IndexCheck(x, lv.lenlv,
+                                                                 LocArgs(ln, AB_INDEX)));
             L("*(gs_i64 *)", Top(lv.flstk), " = ", i, ";");
             L(TopW(lv.flstk), " += 8;");
             L(lv.fl, ".len++;");
@@ -810,6 +809,7 @@ inline vector<string> CodeGen::EmitPush(vector<Node *> &an, Line ln, bool nobc) 
         }
         // StoreElemAt's three cases, at the stack's top, which each moves
         // past the element.
+        Abandoning elemexit(*this, { lv.stk, cat("(uint8_t *)", e), "" });
         if (IsRelRef(elem))
             EmitRelStore(lv.stk, elem, ev, ln, RelValue(an[1]));
         else if (ev.empty()) GenConstruct(an[1], lv.stk, elem);
@@ -851,8 +851,10 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln, bool nobc) {
     auto fresh = Is<Call>(src) || IsCtl(src);
     if (ak != A_LIMITED) NoteLen(lv.stk, v.lenlv, lv.lenroot);
     if (fresh && asrun && ak != A_LIMITED) {
-        auto nn = T();
+        auto nn = T(), base = T();
         L("int64_t ", nn, " = 0;");
+        L("uint8_t *", base, " = ", Top(lv.stk), ";");
+        Abandoning runexit(*this, { lv.stk, base, "" });
         GenAny(src, Dst { DK_STACK, lv.stk, st, nn });
         L(v.lenlv, " += ", nn, ";");
         return;
@@ -864,6 +866,7 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln, bool nobc) {
         // elements belong to the appended run.
         auto base = T(), nn = T(), bytes = T();
         L("uint8_t *", base, " = ", Top(lv.stk), ";");
+        Abandoning runexit(*this, { lv.stk, base, "" });
         GenAny(src, Dst { DK_STACK, lv.stk, st });
         L("int64_t ", nn, " = *(gs_u32 *)(", base, " + 4);");
         L("int64_t ", bytes, " = ", nn, " * ", FixedSize(elem), ";");
@@ -880,8 +883,10 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln, bool nobc) {
     // one is, and copied.
     if (auto al = Is<ArrayLit>(src); al && (IsBytesT(elem) || HasRelRef(elem))) {
         if (IsBytesT(elem)) {
-            auto nn = T();
+            auto nn = T(), base = T();
             L("int64_t ", nn, " = 0;");
+            L("uint8_t *", base, " = ", Top(lv.stk), ";");
+            Abandoning runexit(*this, { lv.stk, base, "" });
             GenArrayLit(al, lv.stk, nn);
             L(v.lenlv, " += ", nn, ";");
             return;
@@ -924,7 +929,7 @@ inline void CodeGen::EmitAppend(vector<Node *> &an, Line ln, bool nobc) {
         return;
     }
     assert(!lv.stk.empty());
-    EmitCopyElems(lv.stk, elem, se.elems, nn);
+    EmitCopyElems(lv.stk, elem, se.elems, nn, se.bytes);
     L(v.lenlv, " += ", nn, ";");
 }
 
@@ -1483,13 +1488,16 @@ inline void CodeGen::PayloadOf(Node *n, string &src, string &sz) {
         L("int64_t ", cnt, " = ", v.len, ";");
         se.elems = v.elems;
         se.n = cnt;
+        se.bytes = v.bytes;
     } else {
         se = GenSrcElems(n);
     }
     src = T();
     L("const uint8_t *", src, " = (const uint8_t *)(", se.elems, ");");
     sz = T();
-    if (IsFix(elem)) {
+    if (!se.bytes.empty()) {
+        L("int64_t ", sz, " = ", se.bytes, ";");
+    } else if (IsFix(elem)) {
         L("int64_t ", sz, " = (", se.n, ") * ", FixedSize(elem), ";");
     } else {
         auto i = T();
@@ -1543,10 +1551,10 @@ inline CodeGen::RzDest CodeGen::OpenRzDest(TypeExpr *t, Dst d0, Line ln, const c
         auto at = d0.t && d0.t->kind == TY_ARRAY && d0.t->arr->akind == A_VAR ? d0.t
                   : resz ? nullptr : t;
         if (!at) Fail(ln, cat(what, "() needs a resizable or variable-array destination"));
-        rd.ls = LenStore(at->arr);
+        rd.at = at->arr;
         rd.pref = T();
         L("uint8_t *", rd.pref, " = ", Top(rd.stk), ";");
-        Bump(rd.stk, cat(PrefixBytes(rd.ls)));
+        Bump(rd.stk, cat(PrefixBytes(rd.at)));
     }
     rd.elems = T();
     L("uint8_t *", rd.elems, " = ", Top(rd.stk), ";");
@@ -1554,7 +1562,7 @@ inline CodeGen::RzDest CodeGen::OpenRzDest(TypeExpr *t, Dst d0, Line ln, const c
 }
 
 inline void CodeGen::CloseRzDest(RzDest &rd, const string &count) {
-    if (!rd.pref.empty()) EmitPrefixPatch(rd.pref, rd.ls, rd.stk, count, rd.elems);
+    if (!rd.pref.empty()) EmitPrefixPatch(rd.pref, rd.at, rd.stk, count, rd.elems);
     else L(rd.lenlv, " = ", count, ";");
 }
 

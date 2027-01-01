@@ -759,7 +759,6 @@ inline bool ReturnsTo(Node *n, SFunction *sf) {
 // recorded provenance is complete and elsewhere. A captured v may be
 // reached by any call.
 inline bool MayReachLocal(Node *n, const VarDef *v) {
-    if (v->captured) return true;
     auto reaches = [&](const Roots &r) {
         if (r.unknown) return true;
         for (auto &a : r.alts) if (a.root == v || !a.exact) return true;
@@ -768,6 +767,10 @@ inline bool MayReachLocal(Node *n, const VarDef *v) {
     auto found = false;
     function<void(Node *)> walk = [&](Node *m) {
         if (!m || found) return;
+        if (v->captured && Is<Call>(m)) {
+            found = true;
+            return;
+        }
         if (auto id = Is<Ident>(m); id && id->vdef) {
             auto d = id->vdef;
             auto checkdef = [&](const VarDef *x) {

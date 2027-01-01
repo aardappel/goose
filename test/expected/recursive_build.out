@@ -1,0 +1,18 @@
+true
+false 1
+false 1
+true 2
+[Arr { [Num { 1.0 }, Num { 2.0 }, Arr { [Num { 3.0 }, Json.Null, Obj { [Member { "ab", Arr { [] } }, Member { "c", Str { "def" } }] }] }, Bool { true }, Obj { [Member { "x", Obj { [Member { "y", Arr { [Arr { [Arr { [Num { 7.0 }] }] }] } }] } }] }] }, Obj { [Member { "k", Arr { [] } }] }]
+Node { 1, [Node { 0, [Node { 0, [] }, Node { 1, [] }] }, Node { 1, [Node { 0, [] }, Node { 1, [] }] }] }
+[3, 2, 1, 0, 0, 1, 0, 0, 2, 1, 0, 0, 1, 0, 0]
+200 59700
+[Node { 0, [Node { 0, [] }, Node { 2, [] }] }, Node { 2, [Node { 0, [] }, Node { 2, [] }] }]
+[Node { 3, [Node { 30, [] }, Node { 2, [Node { 20, [] }, Node { 1, [Node { 10, [] }, Node { 0, [] }, Node { 11, [] }] }, Node { 22, [] }] }, Node { 33, [] }] }, Node { -1, [] }, Node { 1, [Node { 10, [] }, Node { 0, [] }, Node { 11, [] }] }]
+Tree { "n3", [Tree { "n2", [Tree { "n1", [Tree { "n0", [], 0, [] }], 7, [] }], 14, [Tree { "n0", [], 0, [] }, Tree { "n0", [], 0, [] }] }], 21, [Tree { "n1", [Tree { "n0", [], 0, [] }], 7, [] }, Tree { "n1", [Tree { "n0", [], 0, [] }], 7, [] }] }
+10 true false
+Rows { [[Block { [Rows { [[Block { [Let { "z", Lit { 0 } }, Let { "e", Lit { 5 } }] }], [], [Let { "z", Lit { 0 } }, Let { "z", Lit { 0 } }]] }, Let { "e", Sum { [Lit { 2 }, Do { [Block { [Let { "z", Lit { 0 } }, Let { "e", Lit { 5 } }] }] }] } }] }], [], [Let { "z", Lit { 0 } }, Rows { [[Block { [Let { "z", Lit { 0 } }, Let { "e", Lit { 5 } }] }], [], [Let { "z", Lit { 0 } }, Let { "z", Lit { 0 } }]] }]] }
+x end [3, 3] [0, 7] [3, 3] [0, 7]
+[Node { 2, [Node { 1, [] }] }, Node { 2, [Node { 1, [] }] }] true [2, 101, 100, -2, 101, 100, -2]
+T<i64> { 1, [T<i64> { 1, [T<i64> { 1, [] }] }] } T<u8> { 97, [T<u8> { 97, [] }] }
+Doc { "hello", 3, [Node { 5, [] }, Node { 5, [Node { 0, [] }, Node { 1, [] }] }, Node { 5, [Node { 0, [Node { 0, [] }, Node { 1, [] }] }, Node { 1, [Node { 0, [] }, Node { 1, [] }] }] }, Node { 0, [] }, Node { 1, [] }] }
+[Node { 2, [Node { 1, [Node { 0, [] }] }] }, Node { 0, [] }] [Node { 1, [Node { 0, [] }] }]

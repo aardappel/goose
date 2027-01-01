@@ -243,7 +243,6 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
         case TY_ENUM: {
             auto ei = EIOf(t);
             auto varmode = t->enu->varmode;
-            auto ts = TagSize(ei->en);
             string tag;
             if (lv.val) tag = cat(lv.s, ".tag");
             else if (varmode) tag = cat("*(", IntCT(TagStore(ei->en)), " *)(", lv.s, ")");
@@ -261,7 +260,7 @@ inline void CodeGen::RenderLoc(Loc &out, Loc lv, TypeExpr *t, bool nested, Call 
                         pl.t = vt;
                         pl.s = cat(lv.s, ".u.v_", Sanitize(ei->en->variants[vi].name));
                     } else if (varmode) {
-                        pl = BytesLoc(cat("((", lv.s, ") + ", ts, ")"), vt, lv);
+                        pl = BytesLoc(cat("((", lv.s, ") + ", PayloadAt(ei, vi), ")"), vt, lv);
                     } else {
                         pl = BytesLoc(cat("((uint8_t *)&((", CT(t), " *)(", lv.s, "))->u.v_",
                                           Sanitize(ei->en->variants[vi].name), ")"), vt, lv);
@@ -637,9 +636,9 @@ inline void CodeGen::DetectNrvo(FnSpec *sp, bool er) {
             // A resizable local's elements are such a run already, its
             // header apart, so it lives at the destination. A variable array
             // carries its length prefix in front of its elements, and is
-            // copied into the run on return (§7.3), unless it holds
-            // self-relative references, which only the value form, with the
-            // prefix slid out after, keeps in place (EnsureEr).
+            // copied into the run on return (§7.3). Where that needs a
+            // stack or a copy the function cannot have, EnsureEr leaves
+            // the value form as its only one.
             auto ct = ok ? cand->type : nullptr;
             if (ct && IsResz(ct) && ct->kind == TY_ARRAY &&
                 TEq(ct->arr->sub, sp->rets[0]->arr->sub)) {
@@ -668,7 +667,7 @@ inline void CodeGen::DetectNrvo(FnSpec *sp, bool er) {
             nd.stk = cat("gs_dst", j);
             if (rzarr) {
                 nd.prefix = true;
-                nd.ls = LenStore(sp->rets[j]->arr);
+                nd.at = sp->rets[j]->arr;
             } else {
                 nd.lenlv = cat("(*gs_rl", j, ")");
                 nd.fo = IsFrameObj(cand->type);

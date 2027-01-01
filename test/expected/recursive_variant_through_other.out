@@ -1,0 +1,5 @@
+B { [A { B { [] } }, A { B { [A { B { [] } }] } }] }
+true
+true true
+27 true true
+6

@@ -1265,11 +1265,14 @@ inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt) {
     auto vt = DecayedType(v);
     if (vt->kind == TY_ARRAY && vt->arr->akind == A_FIXED)
         CheckArrayCount(n, dt, ArraySize(vt->arr));
-    if (!reachable) return;  // A diverging operand fits anything.
     fitfail.clear();
     fitnode = n;
     auto from = LoadType(v.type);
-    if (FitsAt(v, dt)) {
+    // A diverging operand fits anything. Code after one is dead but still
+    // emitted, so what does fit there is adapted all the same.
+    auto fits = FitsAt(v, dt);
+    if (!fits && !reachable) return;
+    if (fits) {
         if (v.isnull) {
             RetypeBranches(n, dt);
         } else if (IsIntT(dt) && !TypeEq(from, dt)) {

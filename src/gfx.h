@@ -102,8 +102,7 @@ inline bool ShaderMessageAt(const string &err, const string &path, int &line, st
 
 // --compile-shader: what a blob holds, for looking at a shader without a
 // program around it; `source` optionally prints the MSL or HLSL as well.
-inline void DumpShader(const string &path, const string &source) {
-    auto blob = CompileShaderFile(path);
+inline void DumpShaderBlob(const string &blob, const string &source) {
     gs_gfx_blob_header h;
     memcpy(&h, blob.data(), sizeof h);
     static const char *stages[] = { "vertex", "fragment", "compute" };
@@ -132,6 +131,10 @@ inline void DumpShader(const string &path, const string &source) {
     else if (!source.empty())
         throw CompileError { cat("--shader-source takes msl or hlsl, not ", source) };
     fputs(s.c_str(), stdout);
+}
+
+inline void DumpShader(const string &path, const string &source) {
+    DumpShaderBlob(CompileShaderFile(path), source);
 }
 
 }  // namespace goose

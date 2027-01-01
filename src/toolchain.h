@@ -50,7 +50,7 @@ struct Tools {
     bool havecc = false;
     Toolchain cc;
     string ccwhy;     // Without a C compiler: what was looked for and what to do.
-    ToolInfo cmake, git;
+    ToolInfo cmake, git, spirv_opt;
     string home;
 };
 
@@ -692,7 +692,44 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
     #endif
 }
 
-// Everything `goose toolchain` reports: the C toolchain, cmake and git.
+// Directories where the Vulkan SDK installs spirv-opt, when VULKAN_SDK is set
+// (or under C:/VulkanSDK/<version>/Bin on Windows, newest version first).
+inline vector<string> VulkanSdkBinDirs() {
+    vector<string> dirs;
+    if (auto env = getenv("VULKAN_SDK"); env && *env) {
+        dirs.push_back(cat(env, "/Bin"));
+        dirs.push_back(cat(env, "/bin"));
+    }
+    #ifdef _WIN32
+        std::error_code ec;
+        vector<string> vers;
+        for (auto &e : filesystem::directory_iterator("C:/VulkanSDK", ec)) {
+            if (e.is_directory(ec)) vers.push_back(e.path().generic_string());
+        }
+        std::sort(vers.begin(), vers.end(), std::greater<>());
+        for (auto &v : vers) dirs.push_back(cat(v, "/Bin"));
+    #endif
+    return dirs;
+}
+
+// Optional spirv-opt (SPIRV-Tools / Vulkan SDK) for optimizing embedded SPIR-V
+// during `goose build`. GOOSE_SPIRV_OPT overrides discovery ("0", "off", "none"
+// or "false" disables it); otherwise PATH and VULKAN_SDK are searched.
+inline ToolInfo FindSpirvOpt() {
+    ToolInfo t;
+    if (auto env = getenv("GOOSE_SPIRV_OPT"); env && *env) {
+        string v = env;
+        string lower = v;
+        for (auto &c : lower) c = (char)tolower((unsigned char)c);
+        if (lower == "0" || lower == "off" || lower == "none" || lower == "false") return t;
+        t.path = FindOnPath(v);
+        if (!t.path.empty()) t.version = ToolVersion(t.path, { "--version" });
+        return t;
+    }
+    return FindTool("spirv-opt", VulkanSdkBinDirs());
+}
+
+// Everything `goose toolchain` reports: the C toolchain, cmake, git and optional spirv-opt.
 inline Tools FindTools(const string &ccrequest, bool refresh = false) {
     Tools t;
     t.home = GooseHome();
@@ -703,6 +740,7 @@ inline Tools FindTools(const string &ccrequest, bool refresh = false) {
         t.cmake = FindTool("cmake");
     #endif
     t.git = FindTool("git");
+    t.spirv_opt = FindSpirvOpt();
     return t;
 }
 
@@ -731,7 +769,8 @@ inline string ToolsReport(const Tools &t, bool json, const vector<string> &built
         } else {
             Append(s, "  \"cc\": null,\n  \"cc_error\": ", q(t.ccwhy), ",\n");
         }
-        Append(s, "  \"cmake\": ", tool(t.cmake), ",\n  \"git\": ", tool(t.git), ",\n");
+        Append(s, "  \"cmake\": ", tool(t.cmake), ",\n  \"git\": ", tool(t.git),
+               ",\n  \"spirv_opt\": ", tool(t.spirv_opt), ",\n");
         s += "  \"builtin\": [";
         for (size_t i = 0; i < builtin.size(); i++) Append(s, i ? ", " : "", q(builtin[i]));
         Append(s, "],\n  \"home\": ", q(t.home), "\n}\n");
@@ -744,12 +783,13 @@ inline string ToolsReport(const Tools &t, bool json, const vector<string> &built
     } else {
         Append(s, "C compiler:   ", t.ccwhy, "\n");
     }
-    auto tool = [&](const char *name, const ToolInfo &ti) {
-        Append(s, name, ti.path.empty() ? string("not found on PATH")
+    auto tool = [&](const char *name, const ToolInfo &ti, const char *missing = "not found on PATH") {
+        Append(s, name, ti.path.empty() ? string(missing)
                                               : cat(ti.path, " (", ti.version, ")"), "\n");
     };
-    tool("cmake:       ", t.cmake);
-    tool("git:         ", t.git);
+    tool("cmake:        ", t.cmake);
+    tool("git:          ", t.git);
+    tool("spirv-opt:    ", t.spirv_opt, "not found (optional, from Vulkan SDK)");
     string mods;
     for (auto &m : builtin) Append(mods, mods.empty() ? "" : ", ", m);
     Append(s, "built in:     ", mods.empty() ? "no packages" : mods, "\n");

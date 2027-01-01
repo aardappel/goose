@@ -248,6 +248,11 @@ struct TypeCheck {
         // where it made the latest (JoinCycle).
         int cyclecalls = 0;
         Line cyclecall;
+        // Its non-fixed-size locals in scope, or being initialized, at one of
+        // those calls, each with the error it is unless the function returns
+        // it (ResultLocals).
+        struct HeldLocal { VarDef *v; Line at; string error; };
+        vector<HeldLocal> heldlocals;
         // The body state its statements are checked in (StateOf): the
         // index in outerbodies the state is saved at while a body is
         // checked inside it, or past them for the state being checked now.
@@ -1569,6 +1574,11 @@ struct TypeCheck {
     StructInst *GetStructInst(TypeExpr *t);
     EnumInst *GetEnumInst(TypeExpr *t);
     void BuildVariant(EnumInst *inst, size_t vi);
+    void AddFieldFacts(StructInst *inst, int i);
+    void AddFieldFacts(EnumInst *inst, size_t vi, int i);
+    void CheckLinearHolder(StructInst *inst);
+    void CheckResizableSelfRel(EnumInst *inst);
+    bool MayRecurse(TypeExpr *t);
     void LimitNestedInsts(TypeExpr *t);
     // The field runs of a nominal type (ast.h FieldRun), instantiating it
     // as needed; empty for every other kind.
@@ -1624,6 +1634,7 @@ struct TypeCheck {
     bool HoldsPlainRef(TypeExpr *t);
     bool HoldsPlainRefWalk(TypeExpr *t);
     bool HasDefault(TypeExpr *t, string &why);
+    vector<EnumInst *> defaulting;   // The enums HasDefault is asked about, outermost first.
 
     // Linear values (§5.5). A type holds an obligation
     // where it is `linear` or holds a `linear` value by value; a slot of such a
@@ -1707,9 +1718,25 @@ struct TypeCheck {
     vector<TypeExpr *> typechain;
     struct LaterPointee { TypeExpr *t; Line l; vector<TypeExpr *> chain; };
     vector<LaterPointee> laterpointees;
+    // The build of instances that may lead back to themselves by value
+    // (MayRecurse), from the outermost of them: how many are open, the arrays
+    // met whose elements wait until it is done, and the instances whose facts
+    // do (EndRecursiveBuild).
+    struct RecursiveBuild {
+        int building = 0;
+        vector<LaterPointee> elems;
+        vector<StructInst *> structs;
+        vector<EnumInst *> enums;
+    } recursing;
     void BeginTypeBuild() { typesbuilding++; }
     void EndTypeBuild();
+    void EndRecursiveBuild();
+    bool Unfinished(TypeExpr *t);
+    bool ZeroEnds(TypeExpr *t, string &why);
+    void ValuesEnd();
+    void HeldDirectly();
     void ValidatePointee(TypeExpr *t, Line l);
+    void NoFixedLinearElems(TypeExpr *t, Line l);
 
     // ------------------------------------------------------------------
     // Scopes, variables, and flow state (definite assignment + optional
@@ -3067,6 +3094,8 @@ struct TypeCheck {
     void NeedOnPath(FnSpec *spec, FnSpec::Need need, Node *at, int n, F step);
     void ValidateNeeds(FnSpec *spec, Node *callnode);
     void AddNeed(FnSpec *s, FnSpec::Need need);
+    // The root being checked is a function nothing calls (CheckStandalone).
+    bool uncalled = false;
     // The record of a callee a call reads: the callee's own once it is
     // checked, the round before's while it is in progress (a back edge), and
     // none in a cycle's first round.
@@ -3267,7 +3296,8 @@ struct TypeCheck {
     Val CheckLoweredCall(Call *c, SFunction *sf, TypeExpr *expected);
     void CheckVarDecl(VarDecl *vd, bool global);
     void CheckBindingRoot(VarDef *d, const Val &v, Node *at);
-    void CheckCycleInit(TypeExpr *t, const string &var, int fi, int calls);
+    void CheckCycleInit(TypeExpr *t, const string &var, int fi, int calls,
+                        VarDef *local = nullptr);
     void AssignableClassCheck(TypeExpr *t, Node *at);
     void CheckAssign(Assign *a);
     void RecordLocation(Node *lval, const LVal &held, bool throughref, Line at);
@@ -3685,6 +3715,10 @@ struct TypeCheck {
     void CycleCallTemps(int fi, Node *callnode);
     void CycleCallResult(FnSpec *spec, Node *callnode);
     bool BuiltInPlace(int fi, int k, const vector<TypeExpr *> &rets);
+    bool LandsAs(TypeExpr *from, TypeExpr *to);
+    bool LandsInPlace(Node *n);
+    void HoldLocal(int fi, VarDef *v, string error);
+    void ResultLocals(FnSpec *spec, Frame &f);
     // A fresh body state for the extent of a scope; the enclosing one
     // returns when it ends.
     struct BodyScope {
@@ -3784,6 +3818,7 @@ struct TypeCheck {
         size_t frames, scopes, vars, localfns, blockpos, outerbodies, cyclerounds, typechain,
                laterpointees, fnspecs, structinsts, enuminsts;
         int typesbuilding, deferbodies;
+        RecursiveBuild recursing;
         BodyState cur;
         struct GlobalFlow { VarDef *v; bool assigned, maybeassigned; TypeExpr *narrowed; };
         vector<GlobalFlow> globals;
@@ -3794,7 +3829,7 @@ struct TypeCheck {
               typechain(t.typechain.size()), laterpointees(t.laterpointees.size()),
               fnspecs(t.ast.fnspecs.size()), structinsts(t.ast.structinsts.size()),
               enuminsts(t.ast.enuminsts.size()), typesbuilding(t.typesbuilding),
-              deferbodies(t.deferbodies), cur(t.cur) {
+              deferbodies(t.deferbodies), recursing(t.recursing), cur(t.cur) {
             for (auto g : tc.ast.globals)
                 for (auto v : g->defs) globals.push_back({ v, v->assigned, v->maybeassigned, v->narrowed });
         }
@@ -3809,6 +3844,7 @@ struct TypeCheck {
             tc.typechain.resize(typechain);
             tc.laterpointees.resize(laterpointees);
             tc.typesbuilding = typesbuilding;
+            tc.recursing = recursing;
             tc.deferbodies = deferbodies;
             tc.cur = cur;
             tc.reachable = true;
@@ -3822,9 +3858,11 @@ struct TypeCheck {
                 sp->stale = false;
             }
             for (auto i = structinsts; i < tc.ast.structinsts.size(); i++)
-                if (!tc.ast.structinsts[i]->validated) tc.ast.structinsts[i]->failed = true;
+                if (auto si = tc.ast.structinsts[i]; !si->validated || si->pending)
+                    si->failed = true;
             for (auto i = enuminsts; i < tc.ast.enuminsts.size(); i++)
-                if (!tc.ast.enuminsts[i]->validated) tc.ast.enuminsts[i]->failed = true;
+                if (auto ei = tc.ast.enuminsts[i]; !ei->validated || ei->pending)
+                    ei->failed = true;
             for (auto &g : globals) {
                 g.v->assigned = g.assigned;
                 g.v->maybeassigned = g.maybeassigned;
@@ -4117,10 +4155,6 @@ struct TypeCheck {
         for (auto sp : sf->specs) checked = checked || !sp->layoutcheck;
         if (checked || sf->isthread || sf->isnested || sf->brokensig) return;
         if (sf->IsGeneric() || sf->iscoro) return;
-        set<string_view> names = { sf->name };
-        auto foreign = false;
-        if (sf->body) ScanForeignFrom(sf->body, names, foreign);
-        if (foreign) return;
         auto spec = ast.NewFnSpec();
         spec->sf = sf;
         for (auto &p : sf->params) spec->argtypes.push_back(Subst(p.type));
@@ -4206,7 +4240,9 @@ struct TypeCheck {
     // that type, is given a reference into that pool instead, as a call
     // building a linked structure there would pass, so the body may store it
     // in the pool's relative links; the parameters given one share its
-    // class, as a call's would.
+    // class, as a call's would. The target of a `return from` may be missing:
+    // it is for a call of the function to be within one (`uncalled`). No
+    // such return leaves a coroutine's body, which SettleFrame checks here.
     void CheckStandalone(FnSpec *spec, Line at = {}) {
         auto sf = spec->sf;
         vector<Val> args(sf->params.size());
@@ -4283,6 +4319,7 @@ struct TypeCheck {
             spec->views.push_back(noview);
         }
         sf->specs.push_back(spec);
+        FlagScope u(uncalled, !spec->layoutcheck);
         CheckSpecBody(spec, &args, at.line ? at : sf->line);
     }
 
@@ -4359,21 +4396,6 @@ struct TypeCheck {
             walk(sp->body);
         };
         rec(entry);
-    }
-
-    // Does the body contain `return ... from f` for an f not declared within?
-    void ScanForeignFrom(Node *n, set<string_view> &names, bool &foreign) {
-        if (!n || foreign) return;
-        if (auto r = Is<Return>(n)) {
-            if (!r->from.empty() && !names.count(r->from)) foreign = true;
-        } else if (auto fd = Is<FnDecl>(n)) {
-            // Nested fns count as in-scope targets; their bodies are not
-            // Children, so recurse explicitly.
-            names.insert(fd->sf->name);
-            if (fd->sf->body) ScanForeignFrom(fd->sf->body, names, foreign);
-            return;
-        }
-        n->Children([&](Node *c) { ScanForeignFrom(c, names, foreign); });
     }
 };
 

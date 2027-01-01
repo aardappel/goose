@@ -1,0 +1,19 @@
+Cons { 0, Cons { 1, Cons { 2, Cons { 3, Cons { 4, L.Nil } } } } } 10 true false
+Node { 2, Some { Node { 1, Some { Node { 0, Opt.None, 7 } }, 7 } }, 7 }
+B { C { C { V.A, 3 }, 4 } } true
+Y { W { Y { Z { 1 }, 3 }, Z { 2 } }, 4 }
+Node { Node { Leaf { 3.5 }, Leaf { 3.5 } }, Node { Leaf { 3.5 }, Leaf { 3.5 } } } Node { Leaf { true }, Leaf { true } }
+0.0 0 true
+5.0 2 true
+78.0 2 true
+3.0 1 true
+-636.0 174 true
+-64537.0 2 true
+[Num { 0.0 }, Add { Num { 2.0 }, Num { 3.0 } }, Mul { Call { "f", [Num { 3.0 }] }, 2, Add { Num { 6.0 }, Num { 7.0 } } }, Call { "f", [Call { "f", [Call { "f", [Num { 3.0 }] }] }] }, Neg { Add { Mul { Call { "f", [Num { 7.0 }, Num { 8.0 }] }, 2, Add { Num { 10.0 }, Num { 11.0 } } }, Call { "f", [Call { "f", [Num { 7.0 }, Num { 8.0 }] }, Neg { Num { 9.0 } }] } } }, Add { Mul { Call { "f", [Call { "f", [Call { "f", [Num { 7.0 }, Num { 8.0 }] }, Neg { Num { 9.0 } }] }, Neg { Add { Num { 10.0 }, Num { 11.0 } } }] }, 2, Add { Mul { Call { "f", [Num { 11.0 }, Num { 12.0 }, Num { 13.0 }] }, 2, Add { Num { 14.0 }, Num { 15.0 } } }, Call { "f", [Call { "f", [Num { 11.0 }, Num { 12.0 }, Num { 13.0 }] }, Neg { Num { 13.0 } }, Add { Num { 14.0 }, Num { 15.0 } }] } } }, Call { "f", [Call { "f", [Call { "f", [Call { "f", [Num { 7.0 }, Num { 8.0 }] }, Neg { Num { 9.0 } }] }, Neg { Add { Num { 10.0 }, Num { 11.0 } } }] }, Neg { Add { Mul { Num { 11.0 }, 2, Num { 13.0 } }, Call { "f", [Num { 11.0 }, Num { 12.0 }, Num { 13.0 }] } } }] } }]
+Add { Num { 4.0 }, Num { 1.0 } } 4 true false
+[Add { Num { 1.0 }, Num { 1.0 } }, Add { Num { 2.0 }, Num { 1.0 } }, Num { 1.0 }]
+Add { Num { 0.0 }, Num { 1.0 } }
+Add { Add { Neg { Num { 2.0 } }, Num { 3.0 } }, Num { 4.0 } }
+Num { -5.0 }
+true Neg { Num { 5.0 } }
+Mul { Num { 30.0 }, 40, Neg { Num { 5.0 } } } -6000.0

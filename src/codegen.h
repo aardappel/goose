@@ -488,6 +488,9 @@ struct CodeGen {
     bool IsVoidT(TypeExpr *t) { return !t || t->kind == TY_VOID; }
 
     IntStorage LenStore(TypeArray *a);
+    IntStorage BytesStore(TypeArray *a);
+    int64_t BytesWord(TypeArray *a);
+    bool IsRecursive(TypeExpr *t);
 
     static int64_t IntSize(IntStorage s) { return IntBits(s) / 8; }
 
@@ -498,6 +501,8 @@ struct CodeGen {
 
     IntStorage TagStore(SEnum *en) { return en->variants.size() <= 256 ? IS_U8 : IS_U16; }
     int64_t TagSize(SEnum *en) { return IntSize(TagStore(en)); }
+    int64_t SizeWord(EnumInst *ei, size_t vi);
+    int64_t PayloadAt(EnumInst *ei, size_t vi) { return TagSize(ei->en) + SizeWord(ei, vi); }
 
     // Packed layout of a run of fields: byte offsets aligned with the fields
     // vector (pads get their own offset), plus the total size. Fixed types
@@ -578,7 +583,7 @@ struct CodeGen {
     string SizeFn(TypeExpr *t);
     void EmitSizeWalk(string &b, TypeExpr *t, const string &q);
     void EmitSizeElems(string &b, TypeExpr *elem, const string &q);
-    int64_t MinBytes(TypeExpr *t, bool zero = false);
+    int64_t MinBytes(TypeExpr *t, bool zero = false, bool part = false);
 
     // ------------------------------------------------------------------
     // The verifier from_bytes runs over an untrusted image
@@ -594,7 +599,10 @@ struct CodeGen {
     bool NeedsVerifyWalk(TypeExpr *t);
     string VerifyFn(TypeExpr *elem);
     void VNeed(string &b, const string &q, const string &bytes);
-    void EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, const string &q, bool links);
+    void EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, const string &q, bool links,
+                        bool open = false);
+    static constexpr int MAX_IMAGE_DEPTH = 1000;
+    string VerifyPartFn(TypeExpr *t, TypeExpr *elem, bool links);
     void EmitVerifyFields(string &b, const vector<Field> &fields,
                           const vector<TypeExpr *> &ftypes, const Layout *lo, int64_t total,
                           TypeExpr *elem, const string &q, bool links);
@@ -833,7 +841,7 @@ struct CodeGen {
     struct NrvoDest {
         string stk;               // Destination stack expression.
         string lenlv;             // Receiving count; empty for a packed value.
-        IntStorage ls = IS_U32;   // The prefix's length storage.
+        TypeArray *at = nullptr;  // The variable array whose prefix goes in front.
         bool prefix = false;      // Reserve prefix bytes and patch the count.
         bool inlined = false;     // Bound by an InlineBlock, not by DetectNrvo.
         bool fo = false;          // A frame object: lenlv receives the whole object.
@@ -855,7 +863,9 @@ struct CodeGen {
     vector<string> dsttop0;              // gs_dst<i>'s top on entry, once needed.
 
     // A whole assignment of a resizable under way (§4.4): the array's stack,
-    // the top that empties it, and its count.
+    // the top that empties it, and its count. Or an element or a run of them
+    // being built past the end of one (§4.3), which the count, left empty
+    // here, does not take in yet: the top it started at.
     struct Abandon {
         string stk, base, lenlv;
     };
@@ -1062,8 +1072,12 @@ struct CodeGen {
     // Region -> "" for a loop, BLOCKREGION for a block, the stack for a
     // construction.
     vector<string> loopcons;
+    // Constructions whose stack an exit or an inlined builder may name
+    // another way: the top stays in memory.
+    set<int> uncachedcons;
     static constexpr const char *BLOCKREGION = "{";
     bool InConsOf(const string &stk);
+    void ShareConsTop(const string &stk);
     int OpenRegion(const string &cons);
     int MarkLoopBegin();
     int MarkBlockBegin();
@@ -1088,11 +1102,9 @@ struct CodeGen {
     void PushSc(int kind);
     void EmitRestores(const CScope &s);
     void PopSc();
-    void EmitExitRestores(int to);
+    void EmitExitRestores(int to, const string &valstk = "");
     void EmitAbandons(const CScope &s, int to, const string &valstk, bool prop);
-    // The stack the value of the exit being emitted was landed on, which
-    // GenExitValue sets and EmitExitRestores takes (EmitAbandons).
-    string exitvalstk;
+    void AbandonElems(const string &stk, int to);
     // An exit passing on a long-distance return in flight (PropagateReturn).
     bool propagating = false;
     struct Abandoning {
@@ -1222,6 +1234,7 @@ struct CodeGen {
     struct ArrView {
         string elems;      // Pointer expression (typed for val fixed/limited).
         string len;        // int64 length expression.
+        string bytes;      // int64 size of the elements, where the array stores it.
         string lenlv;      // Length lvalue for ops that change it (may be typed).
         TypeExpr *elem = nullptr;
         bool typedelems = false;   // elems is CT* (else uint8_t*).
@@ -1291,27 +1304,44 @@ struct CodeGen {
         ~FillScope() { for (auto n : added) cg.fillvalues.erase(n); }
     };
     string GenPure(Node *n);
-    string DivX(bool div, IntStorage s, const string &l, const string &r, Line line, bool safediv);
+    // Every check a release build needs is a C statement of its own, printed
+    // where the program's order makes it due (implementation.md §3.15): one
+    // kept in the text of an expression would run only where that text ends
+    // up, after statements that rely on it. In scalar code these two print
+    // those of an index, a conversion to an index type and a division, whose
+    // checked value is part of an expression; the others are `if (...)
+    // gs_abort(...)` where they are made. The first is for a check that is
+    // all there is to do, the second gives the name of the C variable its
+    // value is in.
+    void Check(const string &x) { L("(void)", x, ";"); }
+    string Checked(const string &ct, const string &x);
+    static string IndexCheck(const string &i, const string &len, const string &loc);
+    string DivX(bool div, IntStorage s, const string &l, const string &r, Line line, bool safediv,
+                bool arm = false);
     static bool IntLiteralX(const string &x);
     static string DivQ(const string &ct, const string &q, const string &divisor);
     static string ShlX(const string &ct, IntStorage s, const string &l, const string &n);
     string ArithX(TType op, TypeExpr *t, const string &l, const string &r, Line line,
-                  bool nonneg = false, bool safediv = false, string lx = "", string rx = "");
+                  bool nonneg = false, bool safediv = false, string lx = "", string rx = "",
+                  bool arm = false);
     string IndexNullX(TypeExpr *t);
     void EmitIndexOptLimits(string &out);
     string IndexTypeCheck(const string &x, TypeExpr *t, Line ln);
     static string IntStr(int64_t v);
     static string FltStr(double v, bool f32);
-    Loc IndexLoc(Loc lv, Node *idxnode, Line ln, bool nobc);
+    Loc IndexLoc(Loc lv, Node *idxnode, Line ln, bool nobc, bool again);
     Index *LeadingCheck(Node *arm);
     bool SamePath(Node *a, Node *b);
     bool SameCheck(Index *a, Index *b);
     void EmitHoistedCheck(Index *ta, Index *ea, const string &c);
-    Loc GenLoc(Node *n);
+    // `again`: the location's text is spelled into a loop, which loads the
+    // references on the path again on each iteration, so the checks of its
+    // indices, themselves evaluated once, are repeated in the text.
+    Loc GenLoc(Node *n, bool again = false);
     // Set while GenLoc builds a location its caller uses before emitting
-    // any statement, over a path that emits none itself: an index held in a
-    // variable then stays the variable, where it is otherwise read into a
-    // temporary that later statements cannot change (IndexLoc).
+    // any other statement, over a path that writes nothing (HasStmts): an
+    // index held in a variable then stays the variable, where it is otherwise
+    // read into a temporary that later statements cannot change (IndexLoc).
     bool locnow = false;
     Loc GenLocNow(Node *n);
     Loc RelSlotNow(Node *n);
@@ -1444,8 +1474,11 @@ struct CodeGen {
     void EmitValStore(const string &stk, TypeExpr *t, const string &x);
     void StoreWhole(const string &p, TypeExpr *t, const string &x);
     bool WholeStore(TypeExpr *t);
-    void EmitLenCheck(IntStorage ls, const string &n);
+    void EmitLenCheck(IntStorage ls, const string &n, const char *what = "array length");
     void EmitLenStore(const string &stk, IntStorage ls, const string &n);
+    void EmitBytesStore(IntStorage bs, const string &at, const string &bytes);
+    string ReserveBytesWord(const string &stk, TypeExpr *at, const string &lenlv);
+    void PatchBytesWord(const string &word, TypeExpr *at, const string &stk);
     void EmitArrayCount(const string &stk, TypeExpr *at, const string &lenlv, const string &n,
                         bool check);
     void EmitVarintStore(const string &stk, const string &x);
@@ -1477,13 +1510,15 @@ struct CodeGen {
     int64_t relrootmax = 0;
 
     void ComputeRelRootMax();
-    void EmitCopyElems(const string &stk, TypeExpr *elem, const string &src, const string &n);
+    void EmitCopyElems(const string &stk, TypeExpr *elem, const string &src, const string &n,
+                       const string &bytes = "");
 
     // Element count + elements pointer of an array/slice-valued source node,
     // for construction and append. Understands string literals, slices, and
     // all array kinds (through references too).
     struct SrcElems {
         string elems, n;
+        string bytes;   // As ArrView::bytes.
     };
 
     SrcElems GenSrcElems(Node *n);
@@ -1496,7 +1531,7 @@ struct CodeGen {
     TypeExpr *AdtFrom(Node *n);
     void GenAdtAdapted(TypeExpr *from, TypeExpr *to, const Dst &d, Line ln,
                        const function<void(const Dst &)> &gen);
-    Dst VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d);
+    Dst VariantBehindTag(TypeExpr *from, TypeExpr *to, const Dst &d, string &word);
     void GenCallAs(Call *c, TypeExpr *t, const Dst &d);
     void GenArrayFromLoc(Loc lv, TypeExpr *et, const string &stk, Line ln,
                          const string &lenlv = "");
@@ -1512,6 +1547,8 @@ struct CodeGen {
     void FixedArrayLitAt(ArrayLit *al, const string &base, bool inroot);
     void StructLitAt(StructLit *sl, const string &base, bool inroot);
     void EmitValStoreTag(const string &stk, IntStorage ts, const string &x);
+    string OpenVariant(const string &stk, EnumInst *ei, int vi);
+    void CloseVariant(const string &word, const string &stk);
     // How many elements an array literal writes: its fill count, which the
     // checker evaluated into an IntLit (§4.2), or its element list's length.
     static int64_t LitCount(ArrayLit *al) {
@@ -1595,7 +1632,7 @@ struct CodeGen {
     bool LoopDivisible(const Division &dv);
     static bool NarrowDivision(const Division &dv);
     string DivisionKey(const Division &dv, const VarDef **root = nullptr, bool *path = nullptr);
-    string FixedDivX(const Division &dv, const string &l, const function<string()> &plain,
+    string FixedDivX(const Division &dv, const string &l, const function<string(bool)> &plain,
                      Line line);
     string DivisorKey(Node *n, const VarDef **root = nullptr, bool *path = nullptr);
     string DivisorValue(Node *n, string &ok);
@@ -1724,7 +1761,7 @@ struct CodeGen {
     string ExitStart(Node *val, const string &stk, const string &lenlv, int open0);
     void LandValue(const string &stk, const string &top0, const string &start, TypeExpr *t,
                    const string &lenlv);
-    void GenExitValue(Node *val, int si);
+    string GenExitValue(Node *val, int si);
 
     // ------------------------------------------------------------------
     // Declarations and assignment.
@@ -1743,11 +1780,15 @@ struct CodeGen {
     vector<string> GenForward(Call *c, const vector<TypeExpr *> &rets, const vector<Dst> &chans);
     void GenNormalReturn(const vector<Node *> &vals);
 
-    // The bytes a length prefix of this storage reserves ahead of the
-    // elements. A varint takes the one byte that covers counts under 128.
-    int64_t PrefixBytes(IntStorage ls) { return ls == IS_VARINT ? 1 : IntSize(ls); }
+    // The bytes the prefix of a variable array of this type reserves ahead of
+    // the elements. A varint count takes the one byte that covers counts
+    // under 128.
+    int64_t PrefixBytes(TypeArray *a) {
+        auto ls = LenStore(a);
+        return (ls == IS_VARINT ? 1 : IntSize(ls)) + BytesWord(a);
+    }
 
-    void EmitPrefixPatch(const string &pref, IntStorage ls, const string &stk, const string &count,
+    void EmitPrefixPatch(const string &pref, TypeArray *a, const string &stk, const string &count,
                          const string &elems);
     void EmitNrvoFinish(const NrvoDest &nd);
     void Epilogue(const string &retv);
@@ -1766,7 +1807,7 @@ struct CodeGen {
     string CallVal0(Call *c, const string &r0, TypeExpr *want = nullptr);
     Loc CallResLoc(Call *c, const string &r0);
     string BytesResultBase(const Dst &dd, string &stk);
-    void EmitSlidePrefix(const string &base, IntStorage ls, const string &stk, const string &lenlv);
+    void EmitSlidePrefix(const string &base, TypeArray *a, const string &stk, const string &lenlv);
     vector<string> EmitCall(Call *c, Dst d0, vector<Dst> *alldst = nullptr);
     void EmitCallInto(Call *c, vector<Dst> &dsts);
     vector<string> EmitExternCall(Call *c, FnSpec *sp);
@@ -1890,7 +1931,7 @@ struct CodeGen {
     // the count in a prefix reserved in front of the elements instead.
     struct RzDest {
         string stk, lenlv, hdr, pref, elems;
-        IntStorage ls = IS_U32;
+        TypeArray *at = nullptr;   // As NrvoDest::at, where `pref` is reserved.
     };
 
     RzDest OpenRzDest(TypeExpr *t, Dst d0, Line ln, const char *what);

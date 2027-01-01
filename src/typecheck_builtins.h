@@ -166,6 +166,11 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                 c->qtype = t;
                 return VoidVal();
             }
+            auto polls = d.kind == B_QPOLL || !args.empty();
+            string why;
+            if (polls && !ZeroEnds(t, why))
+                Error(c, cat(d.name, " hands back bytes all zero where there is no message, "
+                             "which are no value of type ", TypeStr(t), ": ", why, " (§11.2)"));
             NoteQueue(false, t, c);
             c->rettypes.push_back(t);
             Val first;
@@ -173,7 +178,7 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             first.Set(TempRoot(), false);
             lastcallrets.clear();
             lastcallrets.push_back(first);
-            if (d.kind == B_QPOLL || !args.empty()) {
+            if (polls) {
                 Val b2;
                 b2.type = ast.booltype;
                 c->rettypes.push_back(ast.booltype);
@@ -1026,7 +1031,8 @@ inline TypeExpr *TypeCheck::OverloadedPart(Call *c, TypeExpr *t, vector<TypeExpr
         case TY_REF: return OverloadedPart(c, t->ref->sub, seen);
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT: {
             TypeExpr *part = nullptr;
-            EachField(t, [&](TypeExpr *ft) { if (!part) part = OverloadedPart(c, ft, seen); });
+            EachFieldAgain(FieldRuns(t),
+                           [&](TypeExpr *ft) { if (!part) part = OverloadedPart(c, ft, seen); });
             return part;
         }
         default: return nullptr;
@@ -1114,7 +1120,9 @@ inline void TypeCheck::CheckRenderable(Call *c, const char *what, TypeExpr *t, N
             if (t->kind == TY_ENUM && !t->enu->varmode) value = TempCopy(value);
             {
                 auto childhdr = t->kind == TY_STRUCT && hasheader && GetStructInst(t)->frameobj;
-                EachField(t, [&](TypeExpr *ft) { child(ft, IsRefOrSlice(ft), -1, childhdr); });
+                EachFieldAgain(FieldRuns(t), [&](TypeExpr *ft) {
+                    child(ft, IsRefOrSlice(ft), -1, childhdr);
+                });
             }
             return;
         default:

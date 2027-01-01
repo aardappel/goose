@@ -398,4 +398,160 @@ inline int BuildExecutable(const string &rootfile, const string &cfile,
     return 0;
 }
 
+// --- optional build-time SPIR-V optimization (spirv-opt) ---------------------
+
+inline bool ValidSpirv(const string &spv) {
+    if (spv.size() < 20 || (spv.size() & 3)) return false;
+    uint32_t magic = 0;
+    memcpy(&magic, spv.data(), 4);
+    return magic == 0x07230203u;
+}
+
+// 128-bit content hash (32 lowercase hex chars) for disk-cached optimized SPIR-V.
+inline string SpirvCacheKey(const ToolInfo &tool, string_view spv) {
+    uint64_t h1 = 14695981039346656037ull, h2 = 0x9e3779b97f4a7c15ull;
+    auto feed = [&](string_view s) {
+        for (unsigned char c : s) {
+            h1 = (h1 ^ c) * 1099511628211ull;
+            h2 = (h2 ^ (uint64_t)(c + 17)) * 0xbf58476d1ce4e5b9ull;
+            h2 ^= h2 >> 31;
+        }
+        h1 ^= 0xff;
+        h2 ^= 0x55;
+    };
+    feed("spirv-opt-v1");
+    feed(tool.path);
+    feed(tool.version);
+    feed("-O --preserve-bindings --preserve-spec-constants");
+    feed(spv);
+    char buf[33];
+    snprintf(buf, sizeof buf, "%016llx%016llx", (unsigned long long)h1, (unsigned long long)h2);
+    return buf;
+}
+
+struct ShaderOptStats {
+    size_t before = 0, after = 0;
+    bool optimized = false, cached = false;
+    string warn;
+};
+
+// Replaces the SPIR-V section of a compiled gfx shader blob (`src/gfx_blob.h`)
+// with `spirv-opt -O --preserve-bindings --preserve-spec-constants` output,
+// caching results under GOOSE_HOME/build/shaders/. On failure, leaves `blob`
+// untouched and records the reason in `st.warn`.
+inline bool OptimizeShaderBlob(string &blob, const ToolInfo &tool, ShaderOptStats &st) {
+    if (tool.path.empty() || blob.size() < sizeof(gs_gfx_blob_header)) return false;
+    gs_gfx_blob_header h;
+    memcpy(&h, blob.data(), sizeof h);
+    if (memcmp(h.magic, GS_GFX_BLOB_MAGIC, 4) != 0 || h.version != GS_GFX_BLOB_VERSION) return false;
+    if ((uint64_t)h.spirv_offset + h.spirv_size > blob.size() ||
+        (uint64_t)h.msl_offset + h.msl_size >= blob.size() ||
+        (uint64_t)h.hlsl_offset + h.hlsl_size >= blob.size()) return false;
+    auto spv = string_view(blob).substr(h.spirv_offset, h.spirv_size);
+    if (spv.size() < 20 || (spv.size() & 3)) return false;
+    st.before = spv.size();
+    st.after = spv.size();
+
+    auto cachedir = cat(GooseHome(), "/build/shaders");
+    auto key = SpirvCacheKey(tool, spv);
+    auto cachepath = cat(cachedir, "/", key, ".spv");
+    string opt;
+    if (LoadFile(cachepath, opt) && ValidSpirv(opt)) {
+        st.cached = true;
+    } else {
+        opt.clear();
+        static atomic<uint64_t> seq { 0 };
+        auto nonce = cat((uint64_t)chrono::steady_clock::now().time_since_epoch().count(), ".",
+                         seq.fetch_add(1));
+        auto inpath = cat(cachedir, "/", key, ".", nonce, ".in.spv");
+        auto outpath = cat(cachedir, "/", key, ".", nonce, ".out.spv");
+        if (!WriteFileMakingDirs(inpath, string(spv))) {
+            st.warn = cat("cannot write ", inpath);
+            return false;
+        }
+        auto r = RunProcess({ tool.path, "-O", "--preserve-bindings", "--preserve-spec-constants",
+                              inpath, "-o", outpath }, "", false, false);
+        std::error_code ec;
+        filesystem::remove(filesystem::path(inpath), ec);
+        if (!r.started || r.code != 0 || !LoadFile(outpath, opt) || !ValidSpirv(opt)) {
+            filesystem::remove(filesystem::path(outpath), ec);
+            st.warn = !r.started ? r.output
+                    : r.code != 0 ? cat("exit ", r.code, r.output.empty() ? string() : cat(": ", FirstLine(r.output)))
+                                  : string("produced invalid SPIR-V");
+            return false;
+        }
+        // Publish to the shared cache atomically; another worker may have beaten us.
+        if (RenamePath(outpath, cachepath)) filesystem::remove(filesystem::path(outpath), ec);
+    }
+
+    size_t new_msl_off = h.spirv_offset + opt.size();
+    size_t new_hlsl_off = new_msl_off + h.msl_size + 1;
+    size_t new_total = new_hlsl_off + h.hlsl_size + 1;
+    string out(new_total, '\0');
+    memcpy(out.data(), blob.data(), h.spirv_offset);
+    memcpy(out.data() + h.spirv_offset, opt.data(), opt.size());
+    memcpy(out.data() + new_msl_off, blob.data() + h.msl_offset, h.msl_size);
+    memcpy(out.data() + new_hlsl_off, blob.data() + h.hlsl_offset, h.hlsl_size);
+    h.spirv_size = (uint32_t)opt.size();
+    h.msl_offset = (uint32_t)new_msl_off;
+    h.hlsl_offset = (uint32_t)new_hlsl_off;
+    memcpy(out.data(), &h, sizeof h);
+    blob = std::move(out);
+    st.after = opt.size();
+    st.optimized = true;
+    return true;
+}
+
+// Optimizes every embedded shader blob in `ast.shaders` in parallel when
+// `spirv-opt` is installed. Preserves `std::map` value addresses (`Call::shaderblob`).
+inline void OptimizeShaders(Ast &ast, bool verbose, FILE *msgs) {
+    vector<pair<const string *, string *>> items;
+    for (auto &[k, v] : ast.shaders) {
+        if (k.starts_with("file\n")) continue;
+        if (v.size() >= sizeof(gs_gfx_blob_header) &&
+            memcmp(v.data(), GS_GFX_BLOB_MAGIC, 4) == 0)
+            items.emplace_back(&k, &v);
+    }
+    if (items.empty()) return;
+    auto tool = FindSpirvOpt();
+    if (tool.path.empty()) {
+        if (verbose) fprintf(msgs, "spirv-opt: not found (keeping unoptimized SPIR-V)\n");
+        return;
+    }
+    vector<ShaderOptStats> stats(items.size());
+    {
+        ProgressStep step(cat("optimizing ", items.size(), " shader(s) with spirv-opt"));
+        atomic<size_t> next { 0 };
+        auto workers = min(items.size(), (size_t)max(1u, thread::hardware_concurrency()));
+        vector<thread> jobs;
+        jobs.reserve(workers);
+        for (size_t i = 0; i < workers; i++) jobs.emplace_back([&] {
+            for (;;) {
+                auto j = next.fetch_add(1);
+                if (j >= items.size()) break;
+                OptimizeShaderBlob(*items[j].second, tool, stats[j]);
+            }
+        });
+        for (auto &job : jobs) job.join();
+    }
+    size_t nopt = 0, ncached = 0, before = 0, after = 0;
+    for (size_t i = 0; i < items.size(); i++) {
+        if (stats[i].optimized) {
+            nopt++;
+            if (stats[i].cached) ncached++;
+            before += stats[i].before;
+            after += stats[i].after;
+        } else if (!stats[i].warn.empty()) {
+            auto label = *items[i].first;
+            auto nl = label.find('\n');
+            if (nl != string::npos) label.resize(nl);
+            fprintf(stderr, "warning: spirv-opt failed on %s (%s); keeping unoptimized SPIR-V\n",
+                    label.c_str(), stats[i].warn.c_str());
+        }
+    }
+    if (verbose && nopt > 0)
+        fprintf(msgs, "spirv-opt (%s): optimized %zu/%zu shader(s), SPIR-V %zu -> %zu bytes (%zu cached)\n",
+                tool.path.c_str(), nopt, items.size(), before, after, ncached);
+}
+
 }  // namespace goose

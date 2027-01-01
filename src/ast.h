@@ -1932,6 +1932,10 @@ struct SFunction {
     }
 };
 
+// Whether the declarations a declaration's fields name, by value, lead to a
+// cycle.
+enum Recurses : uint8_t { RC_UNKNOWN, RC_WALKING, RC_NO, RC_YES };
+
 struct SStruct {
     string_view name;
     string_view ns;             // As SFunction::ns / qname.
@@ -1960,6 +1964,9 @@ struct SStruct {
     // and a value of it, or one expected to be of it, ends the check of the
     // code at hand silently.
     bool unknown = false;
+    // Whether its fields may lead back to it or to another type that holds
+    // itself by value (TypeCheck::MayRecurse).
+    Recurses recurses = RC_UNKNOWN;
 };
 
 struct SVariant {
@@ -1983,6 +1990,7 @@ struct SEnum {
     // As SStruct::broken, of its variants: those parsed before the error,
     // each whole.
     bool broken = false;
+    Recurses recurses = RC_UNKNOWN;   // As SStruct::recurses.
 
     SVariant *FindVariant(string_view vname) {
         for (auto &v : variants) if (v.name == vname) return &v;
@@ -2320,6 +2328,11 @@ inline VarDef *Roots::From() const {
 struct FieldRun {
     const vector<Field> *fields = nullptr;
     const vector<TypeExpr *> *ftypes = nullptr;
+    // Of a type whose fields may lead back to it by value (§3.4): a walk
+    // enters the run once (RecursiveWalk).
+    bool recursive = false;
+    // A variant type may hold itself even where it never holds the whole enum.
+    bool recursivevariant = false;
 };
 
 // A struct type with concrete generic arguments: substituted field types plus
@@ -2333,6 +2346,12 @@ struct StructInst {
     bool flat = true;
     bool holdslinear = false;      // A field holds a `linear` value (HoldsLinearOf).
     bool validated = false;        // Guards against recursive by-value nesting.
+    // Its elements hold it by value (§3.4): an array of such elements stores
+    // the bytes they take beside their count (C.2).
+    bool recursive = false;
+    // Validated, but the types it leads back to may not be yet, and `flat`,
+    // `holdslinear` and `hasframe` wait for them (TypeCheck::EndRecursiveBuild).
+    bool pending = false;
     // Its build was cut short by the error that ended the root it was in
     // (TypeCheck::CheckRoot): never used again, and a use of it ends its own
     // root silently, as a consequence of the error reported
@@ -2402,6 +2421,12 @@ struct EnumInst {
     SizeClass varclass = SC_VARIABLE;     // Class when used in variable mode.
     bool flat = true;
     bool validated = false;
+    bool recursive = false;               // As StructInst::recursive.
+    // Per variant, whether its payload holds a value of this enum itself, by
+    // way of fields alone rather than an array's elements (§3.4). Empty where
+    // none does.
+    vector<uint8_t> holdsself;
+    bool pending = false;                 // As StructInst::pending.
     bool failed = false;                  // As StructInst::failed.
     // Per variant while the instance is being built: 1 while its payload's
     // fields are being validated, 2 once they are.
@@ -2412,20 +2437,99 @@ inline span<const FieldRun> RunsOf(const StructInst *si) { return { &si->run, 1 
 inline span<const FieldRun> RunsOf(const EnumInst *ei) { return ei->runs; }
 inline span<const FieldRun> RunsOf(const EnumInst *ei, int vi) { return { &ei->runs[vi], 1 }; }
 
+// Recursive walks over type contents in progress. A question about a type
+// asks the same of its fields' types, and through the elements of an array a
+// recursive type is among those (§3.4).
+struct RecursiveWalks {
+    int open = 0;      // Walks inside a recursive type: what one finds there is
+                       // an answer only once the outermost of them is done, so
+                       // no cache keeps it before.
+    int query = 0;     // The question being asked (FreshQuery).
+    int queries = 0;
+};
+inline thread_local RecursiveWalks recursivewalks;
+
+// Questions asked from here on have nothing to do with the ones being
+// answered: a type built in the middle of a walk asks its own.
+struct FreshQuery {
+    RecursiveWalks outer = recursivewalks;
+    FreshQuery() {
+        recursivewalks.open = 0;
+        recursivewalks.query = ++recursivewalks.queries;
+    }
+    ~FreshQuery() {
+        recursivewalks.open = outer.open;
+        recursivewalks.query = outer.query;
+    }
+};
+
+// The runs of recursive types a walk has entered, for walks whose step at
+// each field is an F: a function calling itself for each field has one such
+// type at every level. A run entered before adds nothing, whether it is still
+// being walked or done, as long as what the function finds does not depend on
+// the way it got there. The outermost level forgets them.
+template<typename F> class RecursiveWalk {
+    static vector<pair<int, const FieldRun *>> &Entered() {
+        static thread_local vector<pair<int, const FieldRun *>> runs;
+        return runs;
+    }
+    size_t base = Entered().size();
+
+  public:
+    RecursiveWalk() { recursivewalks.open++; }
+    ~RecursiveWalk() {
+        recursivewalks.open--;
+        auto &runs = Entered();
+        if (!base || runs[base - 1].first != recursivewalks.query) runs.resize(base);
+    }
+    RecursiveWalk(const RecursiveWalk &) = delete;
+    RecursiveWalk &operator=(const RecursiveWalk &) = delete;
+
+    bool Enter(const FieldRun &run) {
+        auto &runs = Entered();
+        for (auto i = runs.size(); i-- && runs[i].first == recursivewalks.query;)
+            if (runs[i].second == &run) return false;
+        runs.push_back({ recursivewalks.query, &run });
+        return true;
+    }
+};
+
 // Whether `f` holds of some field type in these runs, and the same for every
 // one of them; pads (a null type) are skipped. Which runs a type has is the
 // pass's own question -- the checker instantiates the type to answer it, the
 // backend reads the instantiation the checker left behind -- but what to do
-// with them is this.
+// with them is this. A walk calling either from `f` again enters a recursive
+// type once (RecursiveWalk).
 template<typename F> bool AnyFieldOf(span<const FieldRun> runs, F f) {
-    for (auto &run : runs)
+    auto any = [&](const FieldRun &run) {
         for (auto ft : *run.ftypes) if (ft && f(ft)) return true;
+        return false;
+    };
+    if (!runs.empty() && runs[0].recursive) {
+        RecursiveWalk<F> walk;
+        for (auto &run : runs) if (walk.Enter(run) && any(run)) return true;
+        return false;
+    }
+    for (auto &run : runs) if (any(run)) return true;
     return false;
 }
 
-template<typename F> void EachFieldOf(span<const FieldRun> runs, F f) {
+// Every field each time the type is met, for a walk that ends by itself, as
+// one that keeps what it has seen does.
+template<typename F> void EachFieldAgain(span<const FieldRun> runs, F f) {
     for (auto &run : runs)
         for (auto ft : *run.ftypes) if (ft) f(ft);
+}
+
+template<typename F> void EachFieldOf(span<const FieldRun> runs, F f) {
+    if (!runs.empty() && runs[0].recursive) {
+        RecursiveWalk<F> walk;
+        for (auto &run : runs)
+            if (walk.Enter(run))
+                for (auto ft : *run.ftypes) if (ft) f(ft);
+        return;
+    }
+    EachFieldAgain(runs, f);
 }
 
 // Whether a value of type t carries an obligation (§5.5):
@@ -2471,10 +2575,10 @@ template<typename F> void NamedArraysIn(TypeExpr *t, set<TypeExpr *> &seen, F f)
         case TY_SLICE: visit(t->sub); break;
         case TY_ARRAY: visit(t->arr->sub); break;
         case TY_STRUCT:
-            if (t->struc->inst) EachFieldOf(RunsOf(t->struc->inst), visit);
+            if (t->struc->inst) EachFieldAgain(RunsOf(t->struc->inst), visit);
             break;
         case TY_ENUM:
-            if (t->enu->inst) EachFieldOf(RunsOf(t->enu->inst), visit);
+            if (t->enu->inst) EachFieldAgain(RunsOf(t->enu->inst), visit);
             break;
         case TY_VARIANT: visit(t->var->adt); break;
         default: break;
@@ -2947,7 +3051,8 @@ struct FnSpec {
     // The needs as call paths are judged by them (TypeCheck::NeedOnPath):
     // `target` is the innermost call of any function in `named`, which holds
     // the overloads a `from` names, or the target's function alone for a plain
-    // return in a function value (§7.6, §7.9).
+    // return in a function value (§7.6, §7.9). Null where a function nothing
+    // calls was checked with no such call around it (TypeCheck::uncalled).
     struct Need {
         FnSpec *target;
         const vector<SFunction *> *named;   // One of TypeCheck::fnsets.

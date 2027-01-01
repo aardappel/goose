@@ -99,9 +99,8 @@ inline bool TypeCheck::FlatWithFrames(StructInst *si) {
         if (si->coro->layout == CoroInst::SETTLING) return false;
         return si->coro->stateinst->flat;
     }
-    for (auto ft : si->ftypes)
-        if (ft && HoldsFrame(ft) && !IsFlat(ft)) return false;
-    return true;
+    return !AnyFieldOf(RunsOf(si),
+                       [&](TypeExpr *ft) { return HoldsFrame(ft) && !IsFlat(ft); });
 }
 
 // The types a coroutine's header names, as this instance has them: fixed-
@@ -209,6 +208,8 @@ inline void TypeCheck::SettleFrame(CoroInst *ci, Line at) {
         Saved<int> tb(typesbuilding, 0);
         Saved<vector<TypeExpr *>> tc(typechain, {});
         Saved<vector<LaterPointee>> lp(laterpointees, {});
+        Saved<RecursiveBuild> rb(recursing, {});
+        FreshQuery fq;
         Saved<vector<pair<string_view, TypeExpr *>> *> eb(extrabindings, nullptr);
         Saved<bool> bo(bindonly, false);
         Saved<const vector<GenericParam> *> oe(ownexclude, nullptr);

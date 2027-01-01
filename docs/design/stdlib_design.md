@@ -26,7 +26,7 @@ The library is a set of modules that a program imports by name. `std` holds
 functions over scalars, arrays and strings: searching, sorting, heaps,
 hashing, random numbers, formatting and parsing. Its containers are
 `dictionary` and `string_interner` (both in the `dictionary` module),
-`slot_pool` and `slice_pool`; `vec`, `mat`, `quat` and `math` are its
+`deque`, `slot_pool` and `slice_pool`; `vec`, `mat`, `quat` and `math` are its
 mathematics; `os`, `path` and `time` the machine around the program; `binary`,
 `base64`, `csv`, `json` and `regex` the external formats; `exception` a
 convention for errors that travel up the stack; and `ffi` the reading of
@@ -154,18 +154,6 @@ from the program.
 **An owner for string keys.** Is an owning dictionary with arbitrary values
 worth having beside `string_interner`, or should programs keep their values in
 an array indexed by the interned ID?
-
-**A double-ended queue.** A queue written by hand as a growing array with a
-read position keeps every entry it ever held, as the breadth-first searches in
-`bench/kostya` do. A ring over one grow-shrink array takes space for the
-largest number of entries at one time. The wrap-around, and moving the wrapped
-part when the array grows, are easy to get wrong, which is the test for being
-in the library. It needs both ends to push and pop, an index from the front,
-and a view of the contents, which is two slices because the ring wraps. The
-view is invalidated by any change, which the checker enforces for a shrink but
-not for an overwrite of a reused slot, so the documentation has to say it.
-Elements are fixed-size and copyable. Elements that hold linear values would
-need the block forms that the pools use for them.
 
 **A set.** `dictionary<K, bool>` serves as one, at a cost of one byte per
 slot. A `set<K>` that is only a name for it needs a generic type alias, which

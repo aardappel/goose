@@ -1,0 +1,33 @@
+goose/ 2883652
+  README.md 5200
+  build/ 2801000
+    goose.exe 2400000
+    obj/ 401000
+      ast.obj 91000
+      main.obj 310000
+  src/ 77100
+    ast.h 48000
+    main.cpp 7100
+    runtime/ 22000
+      stacks.h 22000
+  test/ 352
+    expected/ 12
+      a.out 12
+    a.goose 340
+goose/src/runtime/stacks.h: 22000
+goose/test: 352
+goose/src/lexer.h: not found
+without build:
+goose/ 82652
+  README.md 5200
+  src/ 77100
+    ast.h 48000
+    main.cpp 7100
+    runtime/ 22000
+      stacks.h 22000
+  test/ 352
+    expected/ 12
+      a.out 12
+    a.goose 340
+225 bytes, read back: true
+error on line 3, 0 entries
