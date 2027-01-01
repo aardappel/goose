@@ -25,8 +25,8 @@ fn main() {
     ];
     let expect_ok: bool[8] = [true, true, true, true, true, true, true, false];
 
-    var vals: f64[256] = [0.0; 256];
-    var oks: bool[256] = [false; 256];
+    var vals: f64[256]  = [0.0; 256];
+    var oks:  bool[256] = [false; 256];
 
     par for i in 256 {
         let s = inputs[i % 8];
@@ -50,8 +50,8 @@ fn main() {
     for _ in 800 { long_tie.push('0'); }
     long_tie.push('1');
 
-    var tie_vals: f64[16] = [0.0; 16];
-    var tie_oks: bool[16] = [false; 16];
+    var tie_vals: f64[16]  = [0.0; 16];
+    var tie_oks:  bool[16] = [false; 16];
     let tie_slice: const u8[:] = long_tie;
     par for i in 16 {
         let v, ok = parse_flt(tie_slice);
@@ -69,8 +69,8 @@ fn main() {
     sub_tie.push('1');
     sub_tie.append("e-324");
 
-    var sub_vals: f64[16] = [0.0; 16];
-    var sub_oks: bool[16] = [false; 16];
+    var sub_vals: f64[16]  = [0.0; 16];
+    var sub_oks:  bool[16] = [false; 16];
     let sub_slice: const u8[:] = sub_tie;
     par for i in 16 {
         let v, ok = parse_flt(sub_slice);

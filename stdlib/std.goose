@@ -2028,9 +2028,9 @@ extern fn float_text::shortest_digits(x: f64, out: u8[:], point: i64&) -> i64 = 
 // Truncates to at most 768 significant digits + 1 sticky digit so big
 // integers stay within 128 u32 limbs (stackless, usable inside par for).
 fn float_text::round_exact(text: u8[:], from: i64, to: i64, e10: i64, v: f64) -> f64 {
-    var digits: u32[..128] = [];
-    var kept: i64 = 0;
-    var dropped_after: i64 = 0;
+    var digits:        u32[..128] = [];
+    var kept:          i64        = 0;
+    var dropped_after: i64        = 0;
     var sticky = false;
     for c in text[from..to] {
         if c == '.' { continue; }
