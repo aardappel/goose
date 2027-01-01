@@ -607,9 +607,8 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             // (including its unsigned comparison for negative/large indices),
             // unless it is proven.
             auto x = GenPure(an[1]);
-            auto i = T();
-            if (c->nobc) L("int64_t ", i, " = ", x, ";");
-            else L("int64_t ", i, " = GS_IDX(", x, ", ", lv.lenlv, ", ", LocArgs(ln, AB_INDEX), ");");
+            auto i = Checked("int64_t", c->nobc ? x : IndexCheck(x, lv.lenlv,
+                                                                 LocArgs(ln, AB_INDEX)));
             L("*(gs_i64 *)", Top(lv.flstk), " = ", i, ";");
             L(TopW(lv.flstk), " += 8;");
             L(lv.fl, ".len++;");

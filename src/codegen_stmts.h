@@ -216,12 +216,12 @@ inline string CodeGen::DivisionKey(const Division &dv, const VarDef **root, bool
 // A division of l by a divisor fixed for an enclosing loop (HoistDivisors):
 // the high half of a product by its magic number, unless gs_divu_gen found
 // none to give. `plain`, the division by the divisor itself, where no loop
-// fixed it.
+// fixed it; its argument says that it is an arm of the result here (DivX).
 inline string CodeGen::FixedDivX(const Division &dv, const string &l,
-                                 const function<string()> &plain, Line line) {
+                                 const function<string(bool)> &plain, Line line) {
     auto key = LoopDivisible(dv) ? DivisionKey(dv) : string();
     auto dm = key.empty() ? divmagic.end() : divmagic.find(key);
-    if (dm == divmagic.end()) return plain();
+    if (dm == divmagic.end()) return plain(false);
     auto &mg = dm->second;
     auto ct = CT(dv.t);
     auto lc = cat("(", ct, ")(", l, ")");
@@ -241,9 +241,9 @@ inline string CodeGen::FixedDivX(const Division &dv, const string &l,
     auto loc = dv.safediv ? DebugLocArgs(line) : LocArgs(line, AB_DIVISION);
     auto fail = cat("(gs_divfail(", loc, "), 0)");
     auto slow = mg.zeronone   ? fail
-                : mg.u128none ? cat("(GS_HAVE_U128 ? ", fail, " : ", plain(), ")")
-                              : plain();
-    return cat("(", ct, ")(", mg.more, " != GS_DIVU_NONE ? ", fast, " : ", slow, ")");
+                : mg.u128none ? cat("(GS_HAVE_U128 ? ", fail, " : ", plain(true), ")")
+                              : plain(true);
+    return Checked(ct, cat("(", ct, ")(", mg.more, " != GS_DIVU_NONE ? ", fast, " : ", slow, ")"));
 }
 
 // What a divisor a loop may fix is known by, or "" where it is none: an

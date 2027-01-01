@@ -4346,6 +4346,41 @@ computing a path that C might read later. These distinctions matter in the
 presence of aliases (`Snapshot`, `IndexLoc`, `GenSlice`, `Assign::CgStmt`,
 `EmitDispatch`):
 
+* A check that a release build needs has succeeded, on the values it is
+  about, before anything that comes after it in that order has an effect,
+  fails or relies on it, on every path that needs the check. The bounds
+  check pass relies on this: a passed check is a fact for all that follows
+  (`BCE::CheckedFacts`, §5), so in `a[i] + a[a[i]]` the second `a[i]` has no
+  check of its own. The generator keeps it by printing a check where it is
+  due as a statement of its own, and only the checked value goes into the
+  text of the expression; text that held the check would run it where the
+  expression ends up, after the statements of later operands. The checks of
+  slices, capacities and relative references are `if` statements where they
+  are made; those of an index, a conversion to an index type and a division
+  go through `CodeGen::Check` and `CodeGen::Checked`, and in the lanes of a
+  `simd for` are statements that `Spmd` prints. A division whose check cannot
+  fail (`safediv`) stays in the text. `test/operand_order.py` compares
+  constructs with two operands to the same operands written out as
+  statements.
+* The indices on the path to the sequence of a `for` are evaluated once, but
+  the references and slices on it are loaded again on each iteration (spec
+  §6.5), so the checks of the indices run once as statements where they are
+  due and again with the path (`GenLoc`). This is where the rule above is
+  known not to hold yet. The bounds check pass judges the path once, before
+  the loop, and leaves both checks out where the first iteration needs none,
+  though the body may point a reference on the path at a shorter array
+  (`bce_for_rebound_row`); and the array under an index that calls something,
+  and the elements of a slice, are read before the loop and not again
+  (`for_repointed_call_index`, `for_repointed_slice_element`). The three
+  fixtures are expected failures.
+* A debug build's own checks (overflow, `as`) stay in the text of their
+  expression, so where two operands fail, the later one's error can be the
+  one reported, and where a later operand leaves, none may be. No other check
+  is left out because of them.
+* An operand's read may stay in the text of its expression, to run where that
+  ends up, unless a later operand may write what it reads: where that one
+  calls something, holds a control expression or moves a linear value out of
+  its variable (`HasStmts`), the earlier value goes to a C variable first.
 * An earlier scalar or fixed by-value argument is sampled before later
   operands or arguments run. A reference or slice samples its address or
   view; it does not copy the storage it reaches. Later permitted writes to

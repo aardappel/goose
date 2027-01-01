@@ -1068,13 +1068,15 @@ inline void CodeGen::EmitGlobalInit() {
     srcline = Line {};
 }
 
-// x, a pure expression, as a value of index or bound type t: checked below
-// (at most, for a bound) the length of the array t names (§3.11).
+// x, a pure expression, as a value of index or bound type t: checked here
+// to be below (at most, for a bound) the length of the array t names (§3.11).
 inline string CodeGen::IndexTypeCheck(const string &x, TypeExpr *t, Line ln) {
     auto n = GlobalLenLv(t->ix->arr);
-    if (!t->ix->upto) return cat("GS_IDX(", x, ", ", n, ", ", LocArgs(ln, AB_CONVERSION), ")");
-    return cat("((uint64_t)(", x, ") <= (uint64_t)(", n, ") ? (", x, ") : (gs_idxfail((int64_t)(",
-               x, "), (", n, "), ", LocArgs(ln, AB_CONVERSION), "), (int64_t)0))");
+    auto loc = LocArgs(ln, AB_CONVERSION);
+    if (!t->ix->upto) return Checked("int64_t", IndexCheck(x, n, loc));
+    return Checked("int64_t", cat("(uint64_t)(", x, ") <= (uint64_t)(", n, ") ? (", x,
+                                  ") : (gs_idxfail((int64_t)(", x, "), (", n, "), ", loc,
+                                  "), (int64_t)0)"));
 }
 
 // The null of optional index type t (§3.11).
