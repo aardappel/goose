@@ -498,7 +498,8 @@ roots. The `TypeCheck` constructor:
   copies the globals at the spawn (spec §11.2), so it may read only those
   initialized by then;
 * then checks `main`, then every other `thread_fn`, and finally the eligible
-  functions that nothing reached (`CheckUnreached`).
+  functions of the program and its local packages that nothing reached
+  (`CheckUnreached`).
 
 That last check covers only top-level functions with fully annotated
 parameters and no generics. Unused generic and nested bodies are checked only

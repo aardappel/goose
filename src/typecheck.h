@@ -4050,8 +4050,15 @@ struct TypeCheck {
         // reusable where it could be).
         // Errors these produce are real; a lack of errors is weaker than for
         // reached code, since no call-site facts were available.
+        // The standard library and fetched packages are left out: what is
+        // wrong in a part of them the program does not use is not its
+        // author's to fix, and checking it all takes longer than checking a
+        // small program. The language server shows their types, so there
+        // they are checked.
         for (size_t i = 0; i < ast.functions.size(); i++) {
             auto sf = ast.functions[i];
+            auto file = sf->line.fileidx;
+            if (!ast.exemplars && (ast.StdlibFile(file) || ast.FetchedOrBuiltinFile(file))) continue;
             CheckRoot([&] { CheckUnreached(sf); });
         }
         auto exportcount = 0;
