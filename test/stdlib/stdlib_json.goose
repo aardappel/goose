@@ -17,8 +17,8 @@ extern fn ldexp(x: f64, e: i32) -> f64;
 // The tree as compact JSON. Nodes are in text order, so one pass over them
 // writes it, with a count of the children each open container has left.
 fn serialize(out: u8[>..]&, doc: json::Node[>..]&) {
-    var left: i64[>..<] = [];
-    var obj: bool[>..<] = [];
+    var left: i64[>..<]  = [];
+    var obj:  bool[>..<] = [];
     var first = false;              // whether the next node is its container's first
     for &n in doc {
         if left.len > 0 {
@@ -47,8 +47,8 @@ fn serialize(out: u8[>..]&, doc: json::Node[>..]&) {
 
 // text parsed and written out again, or the error.
 fn reparse(text: u8[:]) -> u8[>..] {
-    var doc: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
     let root, err = json::parse(text, doc, decoded);
     guard root else { return err; }
     var out: u8[>..] = [];
@@ -76,8 +76,8 @@ fn number(v: f64) -> u8[>..] {
 // The number in text, through the tree and through the reader, which must
 // agree to the bit.
 fn parsed(text: u8[:]) -> f64 {
-    var doc: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
     let root, err = json::parse(text, doc, decoded);
     guard root else { abort(err); }
     let v, ok = json::as_f64(root);
@@ -117,6 +117,22 @@ fn read_items(text: u8[:], items: Item[>..]&) -> u8[>..] {
 }
 
 fn main() {
+    // Exercise both sides of the scan threshold and every ASCII escape byte.
+    for len in 40 {
+        for value in 128 {
+            var input: u8[>..] = [];
+            for i in len { input.push('a'); }
+            input.push(value as u8);
+            var encoded: u8[>..] = [];
+            json::format_string(encoded, input);
+            var nodes:   json::Node[>..] = [];
+            var decoded: u8[>..]         = [];
+            let root, err = json::parse(encoded, nodes, decoded);
+            guard root else { abort(err); }
+            let actual, ok = json::as_string(root);
+            assert(ok && actual == input);
+        }
+    }
     // Writing.
     var out: u8[>..] = [];
     json::format_string(out, "plain");
@@ -152,8 +168,8 @@ fn main() {
           "small": -9223372036854775808, "over": 9223372036854775808,
           "long": 12345678901234567890, "e": 1E-2, "dup": 1, "dup": 2 }
         """;
-    var doc: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
+    var doc:     json::Node[>..] = [];
+    var decoded: u8[>..]         = [];
     let root, err = json::parse(doc_text, doc, decoded);
     guard root else { abort(err); }
     out.clear();
