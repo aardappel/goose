@@ -2,6 +2,18 @@
 import binary;
 
 fn main() {
+    // NUL at every position around the scalar and vector scan boundaries.
+    for width in 65 {
+        for nul in width + 1 {
+            var bytes: u8[>..] = [];
+            for i in width { bytes.push(if i == nul { 0 } else { 'x' }); }
+            let name, name_ok = binary::read_name(bytes, 0, width);
+            assert(name_ok && name.len == nul);
+            let cstr, cstr_ok = binary::read_cstring(bytes, 0);
+            assert(cstr_ok == (nul < width));
+            if cstr_ok { assert(cstr.len == nul); }
+        }
+    }
     let data: u8[12] = [255, 255, 0, 128, 255, 255, 255, 255, 65, 0, 88, 89];
     let u, uok = binary::read_u16le(data, 0);
     let neg, nok = binary::read_i16le(data, 0);
@@ -307,7 +319,7 @@ fn main() {
     out.clear();
     let uleb_vals: u64[10] = [
         0, 1, 127, 128, 16383, 16384, 624485,
-        0x7fffffffffffffff, 0x8000000000000000, 18446744073709551615
+        0x7fffffffffffffff, 0x8000000000000000, 18446744073709551615,
     ];
     let uleb_lens: i64[10] = [1, 1, 1, 2, 2, 3, 3, 9, 10, 10];
     for i in 0..10 {
@@ -345,7 +357,7 @@ fn main() {
         0, 1, 63, 64, 127, 128, -1, -64, -65, -128, -123456,
         8191, 8192, -8192, -8193,
         4611686018427387903, 4611686018427387904,
-        -4611686018427387904, -4611686018427387905
+        -4611686018427387904, -4611686018427387905,
     ];
     let sleb_lens: i64[19] = [1, 1, 1, 2, 2, 2, 1, 1, 2, 2, 3, 2, 3, 2, 3, 9, 10, 9, 10];
     for i in 0..19 {
@@ -356,8 +368,8 @@ fn main() {
         assert(ok && v == sleb_vals[i] && n == sleb_lens[i]);
     }
     // Extremes and every negative sign-extension width (1..9 bytes).
-    let i64_min: i64 = -9223372036854775807 - 1;
-    let i64_max: i64 = 9223372036854775807;
+    let i64_min:       i64    = -9223372036854775807 - 1;
+    let i64_max:       i64    = 9223372036854775807;
     let sleb_extremes: i64[2] = [i64_min, i64_max];
     for v in sleb_extremes {
         let start = out.len;
