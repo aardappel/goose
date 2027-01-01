@@ -1581,6 +1581,14 @@ static string DescribeApi(Ast &ast, string_view name, int indexfile = 0,
     return s;
 }
 
+#if defined(__SANITIZE_ADDRESS__)
+    #define GOOSE_ASAN 1
+#elif defined(__has_feature)
+    #if __has_feature(address_sanitizer)
+        #define GOOSE_ASAN 1
+    #endif
+#endif
+
 int Main(int argc, char **argv) {
     auto exe = ExePath(argv[0]);
     // The verb forms, `goose run|build|check|doc|fetch|format|toolchain|version|help ...`.
@@ -2014,6 +2022,14 @@ int Main(int argc, char **argv) {
     // The program's Ast outlives the compile: a build and a JIT run read
     // its packages, for the native parts the program needs (native.h).
     unique_ptr<Ast> astp;
+    #ifndef GOOSE_ASAN
+        // The process ends soon after the last use of the nodes, which takes
+        // back their memory faster than freeing them one by one.
+        struct Leave {
+            unique_ptr<Ast> &ast;
+            ~Leave() { (void)ast.release(); }
+        } leave { astp };
+    #endif
     vector<int> nativepkgs;
     // The compile's diagnostics as data (--diagnostics json): the warnings
     // as they come, then the error's.
@@ -2620,13 +2636,6 @@ string ExePath(const char *argv0) {
 // A compiler built with AddressSanitizer gets half: when an exception leaves
 // frames behind, ASan's runtime clears their shadow only if they span under
 // 64 MB, and past that it reports errors in the memory later frames reuse.
-#if defined(__SANITIZE_ADDRESS__)
-    #define GOOSE_ASAN 1
-#elif defined(__has_feature)
-    #if __has_feature(address_sanitizer)
-        #define GOOSE_ASAN 1
-    #endif
-#endif
 #ifdef GOOSE_ASAN
     constexpr size_t COMPILERSTACK = (size_t)64 << 20;
 #else
