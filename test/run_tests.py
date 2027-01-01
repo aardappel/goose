@@ -3999,6 +3999,15 @@ fn main() { go(); put(b[..]); go(); print(b); }
             r.fail("C depfile", str(e))
     r.show_task(depfile)
 
+    def library_modules():
+        from library_modules import check_library_modules
+        try:
+            count = check_library_modules(exe, gendir, builtin)
+            r.ok(f"library modules: each of the {count} checked as a program of its own")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("library modules", str(e))
+    r.show_task(library_modules)
+
     def spirv_opt():
         from spirv_opt import check_spirv_opt
         try:

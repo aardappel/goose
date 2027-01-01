@@ -499,7 +499,8 @@ roots. The `TypeCheck` constructor:
   initialized by then;
 * then checks `main`, then every other `thread_fn`, and finally the eligible
   functions of the program and its local packages that nothing reached
-  (`CheckUnreached`).
+  (`CheckUnreached`). A library module is checked whole where it is the
+  program (`test/library_modules.py`).
 
 That last check covers only top-level functions with fully annotated
 parameters and no generics. Unused generic and nested bodies are checked only

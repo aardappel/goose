@@ -196,7 +196,9 @@ goose check hello.goose
 `goose check` parses and typechecks the program and everything it imports,
 including the lifetime and bounds checks the compiler makes, and writes and
 runs nothing. It prints nothing when the program is correct, and its errors
-and exit code 1 when it is not. It takes the options in
+and exit code 1 when it is not. Of the standard library and of fetched or
+built-in packages, it checks the functions the program uses; give it one of
+their modules as the program to check the others too. It takes the options in
 [§5](#5-options-for-run-build-and-check). `--diagnostics json` gives an
 editor or another tool the errors as data ([§6](#6-what-goose-prints)), and
 with `--stacks` a check also reports the program's data stacks. For a
