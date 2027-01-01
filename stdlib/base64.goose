@@ -1,14 +1,17 @@
 // Base64 and unpadded base64url (RFC 4648 §§4–5; docs/stdlib.md).
 //
-// The alphabet is computed rather than looked up in a table, every access in
-// the loops is proven in bounds, and encode and decode are `simd fn`s (spec
-// §7.12): the C compiler can then vectorize them, which no x86 vector unit
-// does well for table lookups, and where clang builds for x86-64 they run as
-// AVX2 or AVX-512 code on a CPU that has it.
+// The encoder and portable decoder compute the alphabet by range, so the C
+// compiler can vectorize their arithmetic. Long standard-base64 decode bodies
+// use runtime_ext.h's dispatched AVX2 shuffle path; other inputs keep the
+// Goose decoder. All four public functions are `simd fn`s (spec §7.12).
 
 namespace base64;
 
 import std;
+
+// A negative result means this C runtime has no safe AVX2 path for this input.
+// Zero means an invalid body; one means it was decoded into `dst`.
+extern fn decode_avx2(dst: u8[:], src: const u8[:]) -> i64 = "gs_base64_decode_avx2";
 
 // What `value` gives for a byte outside the alphabet.
 let INVALID: u8 = 255;
@@ -104,23 +107,37 @@ inline fn decode_impl(out: u8[>..]&, body: const u8[:], tail: const u8[:], url: 
     let dst = out[start..];
     var s = body;
     var o = dst;
-    // Validity is accumulated rather than tested per group, which keeps the
-    // loop free of exits: values fit in six bits, so only an INVALID among
-    // them ORs to INVALID.
-    var seen: u8 = 0;
-    while s.len >= 4 && o.len >= 3 {
-        let a = value(s[0], url);
-        let b = value(s[1], url);
-        let c = value(s[2], url);
-        let d = value(s[3], url);
-        seen |= a | b | c | d;
-        o[0] = a << 2 | b >> 4;
-        o[1] = b << 4 | c >> 2;
-        o[2] = c << 6 | d;
-        s = s[4..];
-        o = o[3..];
+    // The fallback accumulates validity rather than testing per group, which
+    // keeps its loop free of exits: values fit in six bits, so only INVALID
+    // among them ORs to INVALID.
+    var seen: u8  = 0;
+    var fast: i64 = -1;
+    if !url && body.len >= 32 {
+        fast = decode_avx2(o[..body.len / 4 * 3], body);
+        if fast == 0 {
+            out.resize(start);
+            return false;
+        }
     }
-    var valid = seen != INVALID;
+    if fast > 0 {
+        let decoded = body.len / 4 * 3;
+        s = body[body.len..];
+        o = dst[decoded..];
+    } else {
+        while s.len >= 4 && o.len >= 3 {
+            let a = value(s[0], url);
+            let b = value(s[1], url);
+            let c = value(s[2], url);
+            let d = value(s[3], url);
+            seen |= a | b | c | d;
+            o[0] = a << 2 | b >> 4;
+            o[1] = b << 4 | c >> 2;
+            o[2] = c << 6 | d;
+            s = s[4..];
+            o = o[3..];
+        }
+    }
+    var valid = fast > 0 || seen != INVALID;
     if valid && tail.len >= 2 {
         let a = value(tail[0], url);
         let b = value(tail[1], url);
