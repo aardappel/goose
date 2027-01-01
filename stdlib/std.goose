@@ -520,15 +520,25 @@ fn binary_search<T, F>(xs: T[:], v: T) -> at: i64, found: bool
     return lo, lo < xs.len && !F(v, xs[lo]);
 }
 
-// The first / last occurrence of a subsequence, -1 if none.
+// The first / last occurrence of a subsequence, -1 if none. For bytes, `find`
+// is memchr and memcmp.
+extern fn find_detail::bytes(xs: const u8[:], sub: const u8[:]) -> i64 = "gs_find_bytes";
 fn find<T>(xs: T[:], sub: T[:]) -> at: i64 ensures -1 <= at && at <= xs.len {
-    if sub.len == 0 { return 0; }
-    var i = 0;
-    while i + sub.len <= xs.len {
-        if xs[i] == sub[0] && xs[i..i + sub.len] == sub { return i; }
-        i += 1;
+    const if same<T, u8> {
+        // An extern has no `ensures`. This shows the bounds without an assert,
+        // which an abortfree caller could not have.
+        let at = find_detail::bytes(xs, sub);
+        if at < 0 || at > xs.len { return -1; }
+        return at;
+    } else {
+        if sub.len == 0 { return 0; }
+        var i = 0;
+        while i + sub.len <= xs.len {
+            if xs[i] == sub[0] && xs[i..i + sub.len] == sub { return i; }
+            i += 1;
+        }
+        return -1;
     }
-    return -1;
 }
 fn rfind<T>(xs: T[:], sub: T[:]) -> at: i64 ensures -1 <= at && at <= xs.len {
     if sub.len == 0 { return xs.len; }
