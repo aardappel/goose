@@ -215,6 +215,7 @@ fn hash(x: i8) -> u64               // ... one overload per integer type
 fn hash(x: bool) -> u64             fn hash(x: f32) -> u64      fn hash(x: f64) -> u64
 fn hash(s: u8[:]) -> u64            // 8 bytes per multiply; any u8 array coerces
 fn hash_combine(seed: u64, h: u64) -> u64
+fn hash_seeded(seed: u64, x: u64) -> u64   // hash_combine(seed, x) mixed again
 ```
 
 These hashes mix all of their input into the low 32 bits. The scalar
@@ -231,6 +232,17 @@ does:
 ```goose
 struct key { a: i64, b: i64 }
 fn hash(k: key) -> u64 { hash_combine(hash(k.a), hash(k.b)) }
+```
+
+`hash_seeded` folds a seed into the hash for a key type that wants its own
+table or run to use one. The dictionary itself is unseeded, so a program that
+keys a table on untrusted input should use a seeded key type (see
+[the issue on flooding](https://github.com/aardappel/goose/issues/685)): keys
+that share low bits make the default linear probe quadratic.
+
+```goose
+struct seeded_key { k: i64, seed: u64 }
+fn hash(k: seeded_key) -> u64 { hash_seeded(k.seed, k.k as u64) }
 ```
 
 ### Random numbers

@@ -299,6 +299,11 @@ fn hash_combine(seed: u64, h: u64) -> u64 {
     seed ^ (h + 11400714819323198485 + (seed << 6) + (seed >> 2))
 }
 
+// hash_mix with a seed folded in, for a key type that wants a per-table or
+// per-run seed. It stays invertible and spreads the low bits, so it drops into
+// a `hash(k: key)` overload as plain hash_mix does.
+fn hash_seeded(seed: u64, x: u64) -> u64 { hash_mix(hash_combine(seed, x)) }
+
 // ---- random numbers ---------------------------------------------------------
 // splitmix64: one word of state, which is also the seed.
 
