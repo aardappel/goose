@@ -469,6 +469,7 @@ inline TypeExpr *Ast::CloneExpansionType(TypeExpr *t) {
 inline Node *StructDecl::Clone1(Ast &ast) const { return ast.New<StructDecl>(line, st); }
 inline Node *EnumDecl::Clone1(Ast &ast) const { return ast.New<EnumDecl>(line, en); }
 inline Node *AliasDecl::Clone1(Ast &ast) const { return ast.New<AliasDecl>(line, al); }
+inline Node *CapDecl::Clone1(Ast &ast) const { return ast.New<CapDecl>(line, cap); }
 
 // ---------------------------------------------------------------------------
 // Children: every direct child once, nulls skipped. A nested FnDecl's body is
@@ -521,6 +522,7 @@ inline void FnDecl::Children(const function<void(Node *)> &) const {}
 inline void StructDecl::Children(const function<void(Node *)> &) const {}
 inline void EnumDecl::Children(const function<void(Node *)> &) const {}
 inline void AliasDecl::Children(const function<void(Node *)> &) const {}
+inline void CapDecl::Children(const function<void(Node *)> &) const {}
 
 inline void ArrayLit::Children(const function<void(Node *)> &f) const {
     for (auto e : elems) f(e);

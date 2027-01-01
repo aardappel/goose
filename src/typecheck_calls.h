@@ -39,6 +39,76 @@ inline void WarnDeprecatedValue(TypeCheck &tc, Node *at, const vector<SFunction 
     WarnDeprecatedFn(tc, at, fns[0]);
 }
 
+
+// ------------------------------------------------------------------
+// Capability contracts. A function's `uses { Cap, ... }` is a static effect
+// contract: a call to it is legal where the caller's own `uses` (or an
+// enclosing function's) contains every required capability, or where an
+// active `provide { Cap = Impl }` discharges it. No runtime representation is
+// emitted.
+
+// The lexical function whose body is being checked: the innermost frame that
+// belongs to a named function, else null (global initializer).
+inline SFunction *CapabilityCurrentFn(TypeCheck &tc) {
+    for (int i = (int)tc.frames.size() - 1; i >= 0; i--) {
+        auto sp = tc.frames[(size_t)i].spec;
+        if (sp && sp->sf) return sp->sf;
+    }
+    return nullptr;
+}
+
+inline bool CapabilityIsDeclared(TypeCheck &tc, string_view cap) {
+    for (auto f = CapabilityCurrentFn(tc); f; f = f->outer)
+        for (auto &u : f->caps)
+            if (u.name == cap) return true;
+    return false;
+}
+
+inline string_view CapabilityProvidedImpl(TypeCheck &tc, string_view cap) {
+    string_view fallback;
+    for (auto f = CapabilityCurrentFn(tc); f; f = f->outer) {
+        for (auto &p : f->provides) {
+            if (p.cap == cap) return p.impl;
+            // A call names the capability's namespace (`Clock::now`), while
+            // the declaration may live in another namespace (`X::Clock`).
+            if (SplitName(p.cap, string_view()).leaf == cap && fallback.empty())
+                fallback = p.impl;
+        }
+    }
+    return fallback;
+}
+
+inline void CapabilityCheckCall(TypeCheck &tc, Node *at, SFunction *callee) {
+    if (!callee) return;
+    for (auto &u : callee->caps) {
+        if (u.name.empty() || CapabilityIsDeclared(tc, u.name)) continue;
+        if (!CapabilityProvidedImpl(tc, u.name).empty()) continue;
+        auto cur = CapabilityCurrentFn(tc);
+        tc.Error(at, cat("call to ", callee->qname, " requires capability ", u.name,
+                         ", which is not declared in the uses of ",
+                         cur ? cur->qname : string_view("the global initializer"),
+                         " and not provided here"));
+    }
+}
+
+// In a `provide { Cap = Impl }` scope, a qualified call Cap::op(...) resolves
+// statically to Impl::op(...) when that namespace declares it. This is plain
+// compile-time name resolution: no dispatch, no runtime table.
+inline void CapabilityRedirectProvidedCall(TypeCheck &tc, Call *c, Ident *id,
+                                      vector<SFunction *> &cands) {
+    auto ref = SplitName(id->name, id->ns);
+    if (!ref.qualified || ref.ns.empty()) return;
+    auto impl = CapabilityProvidedImpl(tc, ref.ns);
+    if (impl.empty()) return;
+    auto q = tc.ast.Intern(cat(impl, "::", ref.leaf));
+    const auto &repl = tc.ast.LookupFunctions(q, string_view());
+    if (repl.empty())
+        tc.Error(c, cat("provide: implementation namespace ", impl,
+                        " has no function ", ref.leaf, " for capability operation ",
+                        id->name));
+    cands.assign(repl.begin(), repl.end());
+}
+
 // ------------------------------------------------------------------
 // Calls: builtin members, builtins, UFCS, overload resolution with
 // generic inference (§7.1, §7.7), and case-function tag dispatch (§8.2).
@@ -111,6 +181,7 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     if (cands.empty()) {
         DefaultScopeName(id->name, c, false);
         cands = ast.LookupFunctions(id->name, id->ns);
+        CapabilityRedirectProvidedCall(*this, c, id, cands);
     }
     // The builtins are global: `::f` reaches one past a namespaced f, and
     // `ns::f` never names one.
@@ -488,6 +559,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         if (converting.size() > 1) ambiguous(converting);
         best = converting[0];
     }
+    CapabilityCheckCall(*this, c, best.sf);
     // A coroutine, which a call from another coroutine's body runs to its
     // end: the call is restated as the frame it starts and resumes
     // (CheckCoroCall), and checked from where it began.
@@ -1492,6 +1564,7 @@ inline Val TypeCheck::TryDispatch(Call *c, vector<SFunction *> &cands, FnSpec *e
         if (byref && mi.paramtypes[found]->kind != TY_REF && HoldsPlainRef(vt))
             armvals[found] = DecayRef(armvals[found]);
         RestoreFlow(argsflow);
+        CapabilityCheckCall(*this, c, mi.sf);
         auto spec = GetOrCreateSpec(mi, armvals, c);
         if (linearused && (spec->fillslinear || spec->inprogress)) NoteLinearFill(c);
         ApplyCalleeShrinks(c, spec, armvals, name, argnodes);

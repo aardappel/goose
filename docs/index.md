@@ -14,6 +14,7 @@ specification. The other documents cover the library, tools, and compiler.
 | [Language reference](reference.md) | Every feature organized by topic, with a compiling example for each, linking into the specification for every rule. | You know the basics and want complete coverage, or want to look something up. |
 | [Parallel loops](parallel_loops.md) | `simd for` and `par for` in depth: what a body may do, how the compiler turns it into SIMD code and threads, what is fast, what to expect from different CPUs, and a dozen example programs. | You have a hot loop. |
 | [Specification](goose_spec.md) | The exact rules, in the language an implementor needs: size classes, construction, the lifetime and shrink rules, the compilation model, the representation. | You want to know why something did not compile, or are writing an implementation. |
+| [Capability contracts and scalar refinements](contracts.md) | Compile-time capability contracts (`cap`, `uses`, `provide`, explicit handles) and scalar refinement types (`where`), all erased in generated code. | You want to restrict which authorities a function may use, swap implementations lexically, or constrain scalar domain values. |
 
 ## Library and tools
 
@@ -27,7 +28,7 @@ specification. The other documents cover the library, tools, and compiler.
 * [Building programs and using packages](packages.md): libraries from git
   repositories or directories, a program's own C, and how to make a
   package.
-* [Samples](../samples/README.md): thirty-five complete programs in reading
+* [Samples](../samples/README.md): thirty-six complete programs in reading
   order, from a tour of the language to a JSON parser, a threaded
   Mandelbrot, a spinning cube and two small games.
 * [VS Code extension](../vscode/README.md): highlighting, checks on save,

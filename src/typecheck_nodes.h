@@ -790,6 +790,10 @@ inline Val AliasDecl::Check(TypeCheck &tc, TypeExpr *) {
     tc.Error(this, "a declaration is a statement, not a value");
 }
 
+inline Val CapDecl::Check(TypeCheck &tc, TypeExpr *) {
+    tc.Error(this, "a declaration is a statement, not a value");
+}
+
 inline Val InlineBlock::Check(TypeCheck &tc, TypeExpr *) {
     tc.Error(this, "internal: optimizer node reached the typechecker");
 }

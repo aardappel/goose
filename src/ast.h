@@ -334,6 +334,10 @@ struct TypeExpr {
     // sizes name what they name where the alias is declared, at top level,
     // whatever scope the use is in (TypeCheck::ConstNamesIn).
     SAlias *aliasuse = nullptr;
+    // the refinement type alias whose `where` predicate this scalar
+    // type carries (resolve.h). Copied along with the type; layout is the
+    // base scalar's.
+    SAlias *refine = nullptr;
     // On a TY_INT: an index or bound type (TypeIndex). Outside the union,
     // since intstorage is the member a TY_INT uses.
     TypeIndex *ix = nullptr;
@@ -929,6 +933,7 @@ enum NodeKind : uint8_t {
     NK_StructDecl,
     NK_EnumDecl,
     NK_AliasDecl,
+    NK_CapDecl,
 };
 
 struct Node {
@@ -1809,6 +1814,32 @@ struct AbortSite {
 // Symbols (top-level declarations). Wrapped in decl nodes so a module's
 // top-level items keep source order for dumping.
 
+// a named capability (`cap Fs;`). Opaque at compile time; a static
+// tag that `uses` clauses require and `provide` clauses discharge.
+struct SCap {
+    string_view name;
+    string_view ns;
+    string_view qname;
+    Line line;
+    Line end;
+    string_view doc;
+};
+
+// One capability required by a function (`uses { Fs, Clock }`).
+struct CapUse {
+    string_view name;
+    Line line;
+};
+
+// One capability provision (`provide { Fs = MockFs }`): in this function's
+// body, calls requiring `cap` are permitted, and calls to functions in the
+// namespace named `cap` statically resolve to the same leaf in `impl`.
+struct CapProvide {
+    string_view cap;
+    string_view impl;
+    Line line;
+};
+
 struct SFunction {
     string_view name;           // The leaf name, as lexical lookups and diagnostics use it.
     string_view ns;             // Its namespace, "" for the global one (spec §11.1).
@@ -1853,6 +1884,10 @@ struct SFunction {
     string_view ResultNameOf(size_t i) const {
         return i < retnames.size() ? retnames[i].name : string_view {};
     }
+    // capabilities this function declares it uses (`uses { ... }`),
+    // and capabilities it provides for its body (`provide { Cap = Impl }`).
+    vector<CapUse> caps;
+    vector<CapProvide> provides;
     // Its `ensures` clause (§7.18), as written; null for none. No code comes
     // of it: every return is proven to establish it (BCE::RefuteAll), and
     // every call gives it to the caller.
@@ -2031,6 +2066,13 @@ struct SAlias {
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
     TypeExpr *type = nullptr;
+    // a scalar refinement alias (`type Month = u8 where self >= 1;`).
+    // The predicate is evaluated only at compile time (refinements.h); layout is
+    // the base type's. `refinebase` chains a refinement over another
+    // refinement alias (`type Small = Month where self <= 6`): both
+    // predicates must hold.
+    Node *where = nullptr;
+    SAlias *refinebase = nullptr;
 };
 
 // The namespace a nominal type was declared in; "" for every other type.
@@ -2061,6 +2103,11 @@ NODE_END
 NODE(AliasDecl)
     SAlias *al;
     AliasDecl(Line l, SAlias *_al) : Node(l, NKind), al(_al) {}
+NODE_END
+
+NODE(CapDecl)
+    SCap *cap;
+    CapDecl(Line l, SCap *_cap) : Node(l, NKind), cap(_cap) {}
 NODE_END
 
 #undef NODE
@@ -3168,6 +3215,7 @@ struct Namespace {
     unordered_map<string_view, SStruct *> structmap;
     unordered_map<string_view, SEnum *> enummap;
     unordered_map<string_view, SAlias *> aliasmap;
+    unordered_map<string_view, SCap *> capmap;
     unordered_map<string_view, vector<SFunction *>> functionmap;
     unordered_map<string_view, VarDecl *> globalmap;
 
@@ -3358,6 +3406,7 @@ struct Ast {
     vector<SStruct *> structs;
     vector<SEnum *> enums;
     vector<SAlias *> aliases;
+    vector<SCap *> capdecls;
     // The structs standing for the type names that name nothing
     // (SStruct::unknown), in no namespace and no declaration list.
     vector<SStruct *> unknowntypes;
@@ -3452,6 +3501,7 @@ struct Ast {
         for (auto c : coroinsts) delete c;
         for (auto e : enums) delete e;
         for (auto a : aliases) delete a;
+        for (auto c : capdecls) delete c;
         for (auto v : vardefs) delete v;
         for (auto i : structinsts) delete i;
         for (auto i : enuminsts) delete i;
@@ -3469,12 +3519,12 @@ struct Ast {
     // The sizes of the declaration lists at a point of the parse, so that
     // what a parse abandoned after it can be dropped again (DropSince).
     struct DeclMark {
-        size_t types = 0, functions = 0, structs = 0, enums = 0, aliases = 0, globals = 0,
-               topdecls = 0;
+        size_t types = 0, functions = 0, structs = 0, enums = 0, aliases = 0, caps = 0,
+               globals = 0, topdecls = 0;
     };
     DeclMark Mark() const {
         return { alltypes.size(), functions.size(), structs.size(), enums.size(), aliases.size(),
-                 globals.size(), topdecls.size() };
+                 capdecls.size(), globals.size(), topdecls.size() };
     }
 
     // Deletes the types and declarations made since the mark: a parse the
@@ -3494,6 +3544,8 @@ struct Ast {
         enums.resize(m.enums);
         for (auto i = m.aliases; i < aliases.size(); i++) delete aliases[i];
         aliases.resize(m.aliases);
+        for (auto i = m.caps; i < capdecls.size(); i++) delete capdecls[i];
+        capdecls.resize(m.caps);
         for (auto i = m.globals; i < globals.size(); i++) {
             auto g = globals[i];
             auto &gm = NS(g->ns).globalmap;
@@ -3735,6 +3787,10 @@ struct Ast {
     }
     SAlias *LookupAlias(string_view name, string_view usens) {
         auto p = LookupType(&Namespace::aliasmap, name, usens);
+        return p ? *p : nullptr;
+    }
+    SCap *LookupCap(string_view name, string_view usens) {
+        auto p = Lookup(&Namespace::capmap, name, usens);
         return p ? *p : nullptr;
     }
     VarDecl *LookupGlobal(string_view name, string_view usens) {

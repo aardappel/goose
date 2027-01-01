@@ -119,6 +119,12 @@ run as part of the test suite.
 | [34_coro_patrol](34_coro_patrol.goose) | Entity scripts: each guard of a small map runs a `coro fn` written as the straight-line story of what it does (walk the route, look around, chase an intruder, give up), and the game loop resumes every script once a tick. A script yields what it wants to do and is resumed with what its guard senses; `patrol` calls `walk_to`, `look_around` and `chase`, coroutines themselves, whose yields become its own. A frame is a value, so the loop keeps a copy of every script beside a copy of the world and replays from that checkpoint with another intruder. |
 | [35_coro_server](35_coro_server.goose) | A line server on coroutines: one frame per connection in a `slot_pool`, each a 4-byte `in conns.items` link, a tag and a few integers, and an event loop that resumes the frames whose waits are over. The handler reads as blocking code and suspends inside `read_line` and `write_all`, whose yields list the answers each wait takes (`as (Ready, Hangup, Timeout)`); the protocol is an ordinary function over the buffers. The standard library has no sockets yet, so the network is a stand-in in the sample: scripted clients whose bytes arrive a few a tick and who take replies a few bytes a tick, one that hangs up and one that goes silent and is timed out. |
 
+## Compile-time contracts
+
+| Sample | What it shows |
+|---|---|
+| [36_contracts](36_contracts.goose) | Capability contracts (`cap`, `uses`, `provide`, explicit handles) and scalar refinement types (`where`): required authorities are declared in function signatures, implementations are redirected lexically at compile time, and invalid scalar constants are rejected without adding runtime code or dispatch. |
+
 ## The GPU
 
 | Sample | What it shows |
