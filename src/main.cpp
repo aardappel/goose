@@ -723,8 +723,15 @@ static string LanesFor(const string &code) {
 // hash of the runtime's text, which names the runtime's entry point.
 string RuntimeVersion() {
     uint64_t h = 14695981039346656037ull;
-    for (auto &rf : runtime_files)
-        for (auto c : string_view(rf.text)) h = (h ^ (uint8_t)c) * 1099511628211ull;
+    for (auto &rf : runtime_files) {
+        string_view text = rf.text;
+        for (size_t i = 0; i < text.size(); i += 8) {
+            uint64_t word = 0;
+            memcpy(&word, text.data() + i, min(text.size() - i, (size_t)8));
+            h = (h ^ word) * 1099511628211ull;
+            h ^= h >> 32;
+        }
+    }
     char buf[17];
     snprintf(buf, sizeof(buf), "%012llx", (unsigned long long)(h >> 16));
     return buf;
@@ -1574,6 +1581,14 @@ static string DescribeApi(Ast &ast, string_view name, int indexfile = 0,
     return s;
 }
 
+#if defined(__SANITIZE_ADDRESS__)
+    #define GOOSE_ASAN 1
+#elif defined(__has_feature)
+    #if __has_feature(address_sanitizer)
+        #define GOOSE_ASAN 1
+    #endif
+#endif
+
 int Main(int argc, char **argv) {
     auto exe = ExePath(argv[0]);
     // The verb forms, `goose run|build|check|doc|fetch|format|toolchain|version|help ...`.
@@ -2007,6 +2022,14 @@ int Main(int argc, char **argv) {
     // The program's Ast outlives the compile: a build and a JIT run read
     // its packages, for the native parts the program needs (native.h).
     unique_ptr<Ast> astp;
+    #ifndef GOOSE_ASAN
+        // The process ends soon after the last use of the nodes, which takes
+        // back their memory faster than freeing them one by one.
+        struct Leave {
+            unique_ptr<Ast> &ast;
+            ~Leave() { (void)ast.release(); }
+        } leave { astp };
+    #endif
     vector<int> nativepkgs;
     // The compile's diagnostics as data (--diagnostics json): the warnings
     // as they come, then the error's.
@@ -2613,13 +2636,6 @@ string ExePath(const char *argv0) {
 // A compiler built with AddressSanitizer gets half: when an exception leaves
 // frames behind, ASan's runtime clears their shadow only if they span under
 // 64 MB, and past that it reports errors in the memory later frames reuse.
-#if defined(__SANITIZE_ADDRESS__)
-    #define GOOSE_ASAN 1
-#elif defined(__has_feature)
-    #if __has_feature(address_sanitizer)
-        #define GOOSE_ASAN 1
-    #endif
-#endif
 #ifdef GOOSE_ASAN
     constexpr size_t COMPILERSTACK = (size_t)64 << 20;
 #else
@@ -2686,7 +2702,30 @@ int RunOnCompilerStack(const function<int()> &fn) {
 // limit; everywhere else it does nothing.
 extern "C" void gs_raise_main_stack(void);
 
+#ifdef __GLIBC__
+// The compile thread makes many small allocations and frees few of them. A
+// heap of its own would ask the kernel for every few pages it grows by, so
+// it shares the main one, which grows in large steps, and in huge pages
+// where the system gives them on request.
+static void TuneAllocator() {
+    constexpr uintptr_t STEP = (uintptr_t)64 << 20, HUGEPAGE = (uintptr_t)2 << 20;
+    mallopt(M_ARENA_MAX, 1);
+    mallopt(M_TOP_PAD, (int)STEP);
+    mallopt(M_TRIM_THRESHOLD, INT_MAX);
+    // The first block the heap has no room for makes it grow.
+    auto before = (uintptr_t)sbrk(0);
+    void *volatile block = malloc(128000);
+    free(block);
+    auto end = (uintptr_t)sbrk(0);
+    auto begin = (std::max(before, end - STEP) + HUGEPAGE - 1) & ~(HUGEPAGE - 1);
+    if (begin < end) madvise((void *)begin, end - begin, MADV_HUGEPAGE);
+}
+#endif
+
 int main(int argc, char **argv) {
+    #ifdef __GLIBC__
+        TuneAllocator();
+    #endif
     // Before anything that runs on this thread, including a JIT program,
     // whose runtime records the stack bounds from the limit in force then.
     gs_raise_main_stack();

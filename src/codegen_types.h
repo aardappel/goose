@@ -173,6 +173,40 @@ inline bool CodeGen::HoldsFatRefIn(TypeExpr *t, set<const void *> &open) {
     }
 }
 
+// Whether t's values can hold values of type t (§3.4).
+inline bool CodeGen::IsRecursive(TypeExpr *t) {
+    switch (t->kind) {
+        case TY_STRUCT: return SI(t)->recursive;
+        case TY_ENUM: return EIOf(t)->recursive;
+        case TY_VARIANT: return FieldRuns(t).front().recursivevariant;
+        default: return false;
+    }
+}
+
+// A variable array whose elements are of a recursive type, or of arrays of
+// one, stores the bytes they take after its count, in BytesWord bytes (C.2):
+// each level of such a value would otherwise walk all those below it for its
+// size. 0 for any other array.
+inline int64_t CodeGen::BytesWord(TypeArray *a) {
+    if (a->akind != A_VAR) return 0;
+    auto t = a->sub;
+    while (t->kind == TY_ARRAY) t = t->arr->sub;
+    return IsRecursive(t) ? IntSize(BytesStore(a)) : 0;
+}
+
+// A variant whose payload holds the ADT itself (§3.4) has the payload's size
+// behind its tag in variable mode, in SizeWord bytes (C.2), for the same
+// reason. That bounds the size of every type that holds itself other than in
+// an array, as such a payload is on each way back to it. 0 for any other
+// variant.
+inline int64_t CodeGen::SizeWord(EnumInst *ei, size_t vi) {
+    return !ei->holdsself.empty() && ei->holdsself[vi] ? 4 : 0;
+}
+
+inline IntStorage CodeGen::BytesStore(TypeArray *a) {
+    return LenStore(a) == IS_U64 ? IS_U64 : IS_U32;
+}
+
 // The stored length-field type of an array (A_VAR: declared or u32
 // default; A_LIMITED with static capacity: smallest fitting type).
 inline IntStorage CodeGen::LenStore(TypeArray *a) {
@@ -786,7 +820,11 @@ inline void CodeGen::EmitSizeWalk(string &b, TypeExpr *t, const string &q) {
                     else
                         Append(b, "    { int64_t n = (int64_t)*(", IntCT(ls), " *)", q,
                                "; ", q, " += ", IntSize(ls), ";\n");
-                    EmitSizeElems(b, a.sub, q);
+                    if (auto bw = BytesWord(t->arr))
+                        Append(b, "    (void)n; ", q, " += ", bw, " + (int64_t)*(",
+                               IntCT(BytesStore(t->arr)), " *)", q, ";\n");
+                    else
+                        EmitSizeElems(b, a.sub, q);
                     Append(b, "    }\n");
                     return;
                 }
@@ -815,15 +853,52 @@ inline void CodeGen::EmitSizeWalk(string &b, TypeExpr *t, const string &q) {
             }
             return;
         case TY_ENUM: {
+            // A walk over a recursive ADT's elements calls itself for each
+            // before it takes this, so the C compiler cannot join a jump by
+            // the tag here with the one its body made, as it does in a
+            // plain loop, and it is one more to mispredict: the variants of a
+            // fixed size take theirs from a table, 0 in it standing for the
+            // others, and those that walk alike are one case.
             auto ei = EIOf(t);
             auto ts = TagSize(ei->en);
-            Append(b, "    switch (*(", IntCT(TagStore(ei->en)), " *)", q, ") {\n");
+            auto tag = cat("*(", IntCT(TagStore(ei->en)), " *)", q);
+            auto table = IsRecursive(t);
+            string sizes;
+            auto fixed = 0;
+            vector<pair<string, string>> walks;   // Case labels, and their walk.
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
-                Append(b, "    case ", vi, ": { ", q, " += ", ts, ";\n");
-                string inner;
-                EmitSizeWalk(inner, VariantType(t, (int)vi), q);
-                b += inner;
-                Append(b, "    } break;\n");
+                auto vt = VariantType(t, (int)vi);
+                auto size = table && IsFix(vt) ? ts + FixedSize(vt) : 0;
+                if (size > INT32_MAX) size = 0;   // Step past it in the switch.
+                fixed += size > 0;
+                Append(sizes, vi ? ", " : "", size);
+                if (size) continue;
+                string walk;
+                if (SizeWord(ei, vi)) {
+                    Append(walk, "    ", q, " += ", PayloadAt(ei, vi), " + (int64_t)*(gs_u32 *)(",
+                           q, " + ", ts, ");\n");
+                } else {
+                    Append(walk, "    ", q, " += ", ts, ";\n");
+                    EmitSizeWalk(walk, vt, q);
+                }
+                auto it = find_if(walks.begin(), walks.end(),
+                                  [&](auto &w) { return w.second == walk; });
+                if (it == walks.end()) it = walks.insert(it, { "", walk });
+                Append(it->first, "    case ", vi, ":\n");
+            }
+            Append(b, "    {\n");
+            if (fixed) {
+                Append(b, "    static const int32_t sizes[] = { ", sizes, " };\n",
+                       "    int32_t size = sizes[", tag, "];\n",
+                       "    if (size) ", q, " += size;\n");
+                if (!walks.empty()) Append(b, "    else\n");
+            }
+            if (walks.size() == 1) {
+                Append(b, "    {\n", walks[0].second, "    }\n");
+            } else if (!walks.empty()) {
+                Append(b, "    switch (", tag, ") {\n");
+                for (auto &w : walks) Append(b, w.first, "    {\n", w.second, "    } break;\n");
+                Append(b, "    }\n");
             }
             Append(b, "    }\n");
             return;
@@ -843,16 +918,18 @@ inline void CodeGen::EmitSizeElems(string &b, TypeExpr *elem, const string &q) {
 
 // The fewest bytes any value of this type can occupy: what bounds the
 // element count a length field may claim, before a single element is walked.
+// Of a recursive ADT that is `part` of such a value, only the tag counts.
 // With `zero`, the size of the all-zeroes value instead, whose arrays are
 // empty and whose ADTs are at variant 0: what a missed qpoll writes so the
-// value stays valid.
-inline int64_t CodeGen::MinBytes(TypeExpr *t, bool zero) {
+// value stays valid. None of those variants has a size to store, as the
+// checker requires (ZeroEnds).
+inline int64_t CodeGen::MinBytes(TypeExpr *t, bool zero, bool part) {
     if (IsFix(t)) return FixedSize(t);
     switch (t->kind) {
         case TY_INT: case TY_REF: return 1;   // varint / varint-width relative ref
         case TY_ARRAY:
             switch (t->arr->akind) {
-                case A_VAR:     return PrefixBytes(LenStore(t->arr));
+                case A_VAR:     return PrefixBytes(t->arr);
                 case A_LIMITED: return 8;     // runtime capacity: [cap][len]
                 default:        return 0;
             }
@@ -862,7 +939,7 @@ inline int64_t CodeGen::MinBytes(TypeExpr *t, bool zero) {
                 for (size_t i = 0; i < run.fields->size(); i++) {
                     auto &f = (*run.fields)[i];
                     if (f.ispad) { if (f.padsize > 0) n += f.padsize; continue; }
-                    n += MinBytes((*run.ftypes)[i], zero);
+                    n += MinBytes((*run.ftypes)[i], zero, true);
                 }
             }
             return n;
@@ -870,10 +947,11 @@ inline int64_t CodeGen::MinBytes(TypeExpr *t, bool zero) {
         case TY_ENUM: {
             auto ei = EIOf(t);
             if (zero) return TagSize(ei->en) + MinBytes(VariantType(t, 0), true);
+            if (part && ei->recursive) return TagSize(ei->en);
             int64_t m = INT64_MAX;
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++)
-                m = std::min(m, MinBytes(VariantType(t, (int)vi)));
-            return TagSize(ei->en) + m;
+                m = std::min(m, PayloadAt(ei, vi) + MinBytes(VariantType(t, (int)vi)));
+            return m;
         }
         default: return 0;
     }
@@ -937,8 +1015,8 @@ inline string CodeGen::VerifyFn(TypeExpr *elem) {
     auto fixed = IsFix(elem);
     auto rel = HasRelRefAny(elem);
     Append(b, "    const uint8_t *e = p + n;\n");
-    Append(b, "    int64_t q = 0, cnt = 0;\n");
-    Append(b, "    (void)e; (void)bm;\n");
+    Append(b, "    int64_t q = 0, cnt = 0, depth = 0;\n");
+    Append(b, "    (void)e; (void)bm; (void)depth;\n");
     Append(b, "    while (q < n) {\n");
     if (!fixed && rel) Append(b, "        GS_BM_SET(bm, q);\n");
     EmitVerifyWalk(b, elem, elem, "q", fixed && rel);
@@ -964,7 +1042,8 @@ inline void CodeGen::EmitVerifyLink(string &b, TypeExpr *rt, TypeExpr *elem, con
                                     const string &off) {
     auto v = VTmp();
     // A reference typed at a variant addresses the *payload*, which is the
-    // element start past the tag; everything else addresses the start.
+    // element start past the tag and what else is in front of it; everything
+    // else addresses the start.
     auto pt = rt->ref->sub;
     auto variant = pt->kind == TY_VARIANT && elem->kind == TY_ENUM;
     int64_t skip = 0, vi = 0;
@@ -973,13 +1052,12 @@ inline void CodeGen::EmitVerifyLink(string &b, TypeExpr *rt, TypeExpr *elem, con
         auto ei = EIVar(pt);
         vi = ei->en->VariantIndex(pt->var->variant);
         ts = TagStore(ei->en);
-        skip = IntSize(ts);
+        skip = PayloadAt(ei, vi);
     }
     if (rt->ref->optional) Append(b, "    if (", off, " != 0) {\n");
     else                   Append(b, "    {\n");
-    // A variant reference field is already past the element tag, so removing
-    // the tag size leaves a nonnegative base. Bound the untrusted offset
-    // against the image before adding it, so the target cannot overflow.
+    // The untrusted offset is bounded against the image before it is added,
+    // so the target cannot overflow.
     Append(b, "        int64_t ", v, " = ", q, skip ? cat(" - ", skip) : string(), ";\n");
     Append(b, "        if (", off, " < -", v, " || ", off, " >= n - ", v, ") return -1;\n");
     Append(b, "        ", v, " += ", off, ";\n");
@@ -1024,10 +1102,38 @@ inline void CodeGen::EmitVerifyFields(string &b, const vector<Field> &fields,
     if (lo) Append(b, "    ", q, " = ", start, " + ", total, ";\n");
 }
 
+// A value of recursive type t in an image of `elem`s, by a function of its
+// own: where the value at `q` ends, or -1. One nested deeper than
+// MAX_IMAGE_DEPTH is refused, as an image says how deep it goes and the
+// walk keeps a C frame for each level.
+inline string CodeGen::VerifyPartFn(TypeExpr *t, TypeExpr *elem, bool links) {
+    auto m = cat(Mangle(t), "_in_", Mangle(elem), links ? "_links" : "");
+    if (auto it = verifyfns.find(m); it != verifyfns.end()) return it->second;
+    auto name = Unique(cat("gs_verify_", m));
+    verifyfns[m] = name;
+    auto sig = cat(FnLinkage(), "int64_t ", name,
+                   "(const uint8_t *p, int64_t n, uint8_t *bm, int64_t q, int64_t depth)");
+    Append(protos, sig, ";\n");
+    string b;
+    Append(b, sig, " {\n");
+    Append(b, "    const uint8_t *e = p + n;\n    (void)e; (void)bm;\n");
+    Append(b, "    if (depth > ", MAX_IMAGE_DEPTH, ") return -1;\n");
+    EmitVerifyWalk(b, t, elem, "q", links, true);
+    Append(b, "    return q;\n}\n\n");
+    code += b;
+    return name;
+}
+
 // The checks and cursor advance for one value of type t at byte offset `q`
-// of the image; any failure returns -1 from the enclosing verifier.
+// of the image; any failure returns -1 from the enclosing verifier. `open`:
+// that verifier is t's own (VerifyPartFn).
 inline void CodeGen::EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, const string &q,
-                                    bool links) {
+                                    bool links, bool open) {
+    if (!open && IsRecursive(t)) {
+        Append(b, "    ", q, " = ", VerifyPartFn(t, elem, links), "(p, n, bm, ", q,
+               ", depth + 1);\n    if (", q, " < 0) return -1;\n");
+        return;
+    }
     if (!NeedsVerifyWalk(t)) {
         auto sz = FixedSize(t);
         if (sz > 0) {
@@ -1121,6 +1227,17 @@ inline void CodeGen::EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, cons
                         Append(b, "        ", v, "n = (int64_t)*(const ", IntCT(ls), " *)(p + ",
                                q, "); ", q, " += ", IntSize(ls), ";\n");
                     }
+                    // The stored size has to be the one the elements have.
+                    auto bw = BytesWord(t->arr);
+                    if (bw) {
+                        Append(b, "        if (n - ", q, " < ", bw, ") return -1;\n");
+                        Append(b, "        uint64_t ", v, "b = (uint64_t)*(const ",
+                               IntCT(BytesStore(t->arr)), " *)(p + ", q, "); ", q, " += ", bw,
+                               ";\n");
+                        Append(b, "        if (", v, "b > (uint64_t)(n - ", q,
+                               ")) return -1;\n");
+                        Append(b, "        int64_t ", v, "e = ", q, " + (int64_t)", v, "b;\n");
+                    }
                     Append(b, "        if (", v, "n < 0 || ", v, "n > (n - ", q, ") / ",
                            std::max<int64_t>(MinBytes(a.sub), 1), ") return -1;\n");
                     if (!NeedsVerifyWalk(a.sub)) {
@@ -1132,6 +1249,7 @@ inline void CodeGen::EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, cons
                         EmitVerifyWalk(b, a.sub, elem, q, links);
                         Append(b, "        }\n");
                     }
+                    if (bw) Append(b, "        if (", q, " != ", v, "e) return -1;\n");
                     Append(b, "    }\n");
                     return;
                 }
@@ -1218,7 +1336,19 @@ inline void CodeGen::EmitVerifyWalk(string &b, TypeExpr *t, TypeExpr *elem, cons
             for (int64_t i = 0; i < nv; i++) {
                 auto vt = VariantType(t, (int)i);
                 Append(b, "        case ", i, ": {\n");
-                if (!fix || NeedsVerifyWalk(vt)) EmitVerifyWalk(b, vt, elem, q, links);
+                // The size stored for the payload has to be the one it has.
+                auto word = SizeWord(ei, (size_t)i);
+                if (word) {
+                    VNeed(b, q, cat(word));
+                    Append(b, "        int64_t ", v, "e = (int64_t)*(const gs_u32 *)(p + ", q,
+                           "); ", q, " += ", word, ";\n");
+                    Append(b, "        if (", v, "e > n - ", q, ") return -1;\n");
+                    Append(b, "        ", v, "e += ", q, ";\n");
+                }
+                // The payload of a recursive ADT is walked by the ADT's own
+                // verifier, as part of the same level.
+                if (!fix || NeedsVerifyWalk(vt)) EmitVerifyWalk(b, vt, elem, q, links, true);
+                if (word) Append(b, "        if (", q, " != ", v, "e) return -1;\n");
                 Append(b, "        } break;\n");
             }
             Append(b, "        default: return -1;\n");
@@ -1490,6 +1620,8 @@ inline void CodeGen::EmitEqBytes(string &bo, TypeExpr *t) {
     // Canonical encodings (minimal varints) make bytewise comparison exact
     // without pads, floats or self-relative references; walk-compare covers the rest.
     auto bitwise = [&](TypeExpr *tt) {
+        // A recursive type met again adds nothing to what its first walk finds.
+        set<const void *> seen;
         // Bytes layouts have no bare-pad alignment, but explicit pads,
         // embedded fixed-mode ADTs and floats still defeat memcmp.
         function<bool(TypeExpr *)> rec = [&](TypeExpr *x) -> bool {
@@ -1501,9 +1633,11 @@ inline void CodeGen::EmitEqBytes(string &bo, TypeExpr *t) {
                 // past its length are no part of its value.
                 case TY_ARRAY: return x->arr->akind != A_LIMITED && rec(x->arr->sub);
                 case TY_STRUCT: case TY_VARIANT: case TY_ENUM:
-                    for (auto &run : FieldRuns(x))
+                    for (auto &run : FieldRuns(x)) {
+                        if (!seen.insert(run.ftypes).second) continue;
                         for (size_t i = 0; i < run.fields->size(); i++)
                             if ((*run.fields)[i].ispad || !rec((*run.ftypes)[i])) return false;
+                    }
                     return true;
                 default: return false;
             }
@@ -1538,6 +1672,14 @@ inline void CodeGen::EmitEqWalk(string &bo, TypeExpr *t, const string &pa, const
         Append(bo, I, pa, " += ", FixedSize(t), "; ", pb, " += ", FixedSize(t), ";\n");
         return;
     }
+    // The elements of the arrays in a recursive type compare by functions of
+    // their own.
+    if (depth > 1 && IsRecursive(t)) {
+        auto fn = EqFn(t), sa = SizeX(t, pa), sb = SizeX(t, pb);
+        Append(bo, I, "if (!", fn, "(", pa, ", ", pb, ")) return 0;\n",
+               I, pa, " += ", sa, "; ", pb, " += ", sb, ";\n");
+        return;
+    }
     switch (t->kind) {
         case TY_REF:
             if (IsSelfRelRef(t)) {
@@ -1567,6 +1709,7 @@ inline void CodeGen::EmitEqWalk(string &bo, TypeExpr *t, const string &pa, const
                         Append(bo, I, "int64_t ", out, " = (int64_t)*(", IntCT(ls), " *)",
                                p, "; ", p, " += ", IntSize(ls), ";\n");
                     }
+                    if (auto bw = BytesWord(t->arr)) Append(bo, I, p, " += ", bw, ";\n");
                 } else if (a.akind == A_LIMITED) {
                     Append(bo, I, "int64_t ", out, "cap = (int64_t)*(gs_u32 *)", p,
                            "; int64_t ", out, " = (int64_t)*(gs_u32 *)(", p, " + 4); ",
@@ -1611,14 +1754,14 @@ inline void CodeGen::EmitEqWalk(string &bo, TypeExpr *t, const string &pa, const
             return;
         case TY_ENUM: {
             auto ei = EIOf(t);
-            auto ts = TagSize(ei->en);
             auto tt = IntCT(TagStore(ei->en));
             Append(bo, I, "if (*(", tt, " *)", pa, " != *(", tt, " *)", pb,
                    ") return 0;\n");
             Append(bo, I, "switch (*(", tt, " *)", pa, ") {\n");
             for (size_t vi = 0; vi < ei->en->variants.size(); vi++) {
+                auto at = PayloadAt(ei, vi);
                 Append(bo, I, "case ", vi, ": {\n");
-                Append(bo, I, pa, " += ", ts, "; ", pb, " += ", ts, ";\n");
+                Append(bo, I, pa, " += ", at, "; ", pb, " += ", at, ";\n");
                 EmitEqWalk(bo, VariantType(t, (int)vi), pa, pb, depth + 1);
                 Append(bo, I, "} break;\n");
             }

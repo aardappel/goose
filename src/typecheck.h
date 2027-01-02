@@ -248,6 +248,11 @@ struct TypeCheck {
         // where it made the latest (JoinCycle).
         int cyclecalls = 0;
         Line cyclecall;
+        // Its non-fixed-size locals in scope, or being initialized, at one of
+        // those calls, each with the error it is unless the function returns
+        // it (ResultLocals).
+        struct HeldLocal { VarDef *v; Line at; string error; };
+        vector<HeldLocal> heldlocals;
         // The body state its statements are checked in (StateOf): the
         // index in outerbodies the state is saved at while a body is
         // checked inside it, or past them for the state being checked now.
@@ -1569,6 +1574,11 @@ struct TypeCheck {
     StructInst *GetStructInst(TypeExpr *t);
     EnumInst *GetEnumInst(TypeExpr *t);
     void BuildVariant(EnumInst *inst, size_t vi);
+    void AddFieldFacts(StructInst *inst, int i);
+    void AddFieldFacts(EnumInst *inst, size_t vi, int i);
+    void CheckLinearHolder(StructInst *inst);
+    void CheckResizableSelfRel(EnumInst *inst);
+    bool MayRecurse(TypeExpr *t);
     void LimitNestedInsts(TypeExpr *t);
     // The field runs of a nominal type (ast.h FieldRun), instantiating it
     // as needed; empty for every other kind.
@@ -1624,6 +1634,7 @@ struct TypeCheck {
     bool HoldsPlainRef(TypeExpr *t);
     bool HoldsPlainRefWalk(TypeExpr *t);
     bool HasDefault(TypeExpr *t, string &why);
+    vector<EnumInst *> defaulting;   // The enums HasDefault is asked about, outermost first.
 
     // Linear values (§5.5). A type holds an obligation
     // where it is `linear` or holds a `linear` value by value; a slot of such a
@@ -1707,9 +1718,25 @@ struct TypeCheck {
     vector<TypeExpr *> typechain;
     struct LaterPointee { TypeExpr *t; Line l; vector<TypeExpr *> chain; };
     vector<LaterPointee> laterpointees;
+    // The build of instances that may lead back to themselves by value
+    // (MayRecurse), from the outermost of them: how many are open, the arrays
+    // met whose elements wait until it is done, and the instances whose facts
+    // do (EndRecursiveBuild).
+    struct RecursiveBuild {
+        int building = 0;
+        vector<LaterPointee> elems;
+        vector<StructInst *> structs;
+        vector<EnumInst *> enums;
+    } recursing;
     void BeginTypeBuild() { typesbuilding++; }
     void EndTypeBuild();
+    void EndRecursiveBuild();
+    bool Unfinished(TypeExpr *t);
+    bool ZeroEnds(TypeExpr *t, string &why);
+    void ValuesEnd();
+    void HeldDirectly();
     void ValidatePointee(TypeExpr *t, Line l);
+    void NoFixedLinearElems(TypeExpr *t, Line l);
 
     // ------------------------------------------------------------------
     // Scopes, variables, and flow state (definite assignment + optional
@@ -3269,7 +3296,8 @@ struct TypeCheck {
     Val CheckLoweredCall(Call *c, SFunction *sf, TypeExpr *expected);
     void CheckVarDecl(VarDecl *vd, bool global);
     void CheckBindingRoot(VarDef *d, const Val &v, Node *at);
-    void CheckCycleInit(TypeExpr *t, const string &var, int fi, int calls);
+    void CheckCycleInit(TypeExpr *t, const string &var, int fi, int calls,
+                        VarDef *local = nullptr);
     void AssignableClassCheck(TypeExpr *t, Node *at);
     void CheckAssign(Assign *a);
     void RecordLocation(Node *lval, const LVal &held, bool throughref, Line at);
@@ -3687,6 +3715,10 @@ struct TypeCheck {
     void CycleCallTemps(int fi, Node *callnode);
     void CycleCallResult(FnSpec *spec, Node *callnode);
     bool BuiltInPlace(int fi, int k, const vector<TypeExpr *> &rets);
+    bool LandsAs(TypeExpr *from, TypeExpr *to);
+    bool LandsInPlace(Node *n);
+    void HoldLocal(int fi, VarDef *v, string error);
+    void ResultLocals(FnSpec *spec, Frame &f);
     // A fresh body state for the extent of a scope; the enclosing one
     // returns when it ends.
     struct BodyScope {
@@ -3786,6 +3818,7 @@ struct TypeCheck {
         size_t frames, scopes, vars, localfns, blockpos, outerbodies, cyclerounds, typechain,
                laterpointees, fnspecs, structinsts, enuminsts;
         int typesbuilding, deferbodies;
+        RecursiveBuild recursing;
         BodyState cur;
         struct GlobalFlow { VarDef *v; bool assigned, maybeassigned; TypeExpr *narrowed; };
         vector<GlobalFlow> globals;
@@ -3796,7 +3829,7 @@ struct TypeCheck {
               typechain(t.typechain.size()), laterpointees(t.laterpointees.size()),
               fnspecs(t.ast.fnspecs.size()), structinsts(t.ast.structinsts.size()),
               enuminsts(t.ast.enuminsts.size()), typesbuilding(t.typesbuilding),
-              deferbodies(t.deferbodies), cur(t.cur) {
+              deferbodies(t.deferbodies), recursing(t.recursing), cur(t.cur) {
             for (auto g : tc.ast.globals)
                 for (auto v : g->defs) globals.push_back({ v, v->assigned, v->maybeassigned, v->narrowed });
         }
@@ -3811,6 +3844,7 @@ struct TypeCheck {
             tc.typechain.resize(typechain);
             tc.laterpointees.resize(laterpointees);
             tc.typesbuilding = typesbuilding;
+            tc.recursing = recursing;
             tc.deferbodies = deferbodies;
             tc.cur = cur;
             tc.reachable = true;
@@ -3824,9 +3858,11 @@ struct TypeCheck {
                 sp->stale = false;
             }
             for (auto i = structinsts; i < tc.ast.structinsts.size(); i++)
-                if (!tc.ast.structinsts[i]->validated) tc.ast.structinsts[i]->failed = true;
+                if (auto si = tc.ast.structinsts[i]; !si->validated || si->pending)
+                    si->failed = true;
             for (auto i = enuminsts; i < tc.ast.enuminsts.size(); i++)
-                if (!tc.ast.enuminsts[i]->validated) tc.ast.enuminsts[i]->failed = true;
+                if (auto ei = tc.ast.enuminsts[i]; !ei->validated || ei->pending)
+                    ei->failed = true;
             for (auto &g : globals) {
                 g.v->assigned = g.assigned;
                 g.v->maybeassigned = g.maybeassigned;
@@ -4014,8 +4050,15 @@ struct TypeCheck {
         // reusable where it could be).
         // Errors these produce are real; a lack of errors is weaker than for
         // reached code, since no call-site facts were available.
+        // The standard library and fetched packages are left out: what is
+        // wrong in a part of them the program does not use is not its
+        // author's to fix, and checking it all takes longer than checking a
+        // small program. The language server shows their types, so there
+        // they are checked.
         for (size_t i = 0; i < ast.functions.size(); i++) {
             auto sf = ast.functions[i];
+            auto file = sf->line.fileidx;
+            if (!ast.exemplars && (ast.StdlibFile(file) || ast.FetchedOrBuiltinFile(file))) continue;
             CheckRoot([&] { CheckUnreached(sf); });
         }
         auto exportcount = 0;

@@ -6,6 +6,7 @@
 - [std](#std)
 - [exception](#exception)
 - [dictionary](#dictionary)
+- [deque](#deque)
 - [slot_pool](#slot_pool)
 - [slice_pool](#slice_pool)
 - [vec](#vec)
@@ -28,8 +29,8 @@
 
 </details>
 
-The standard library has twenty-two modules under `stdlib/`: `std`,
-`dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `path`, `time`, `ffi`, `binary`,
+The standard library has twenty-three modules under `stdlib/`: `std`,
+`dictionary`, `deque`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `path`, `time`, `ffi`, `binary`,
 `base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
 Import each module by name,
 for example `import std;`. The compiler locates the library in its source
@@ -110,7 +111,7 @@ reference is stored back into re-encodes it. For a
   `T` the reference type. `stable_sort` sorts an array of `in pool` links,
   but its temporary array cannot hold copies of self-relative links (spec
   §3.9).
-* The `std`, `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
+* The `std`, `dictionary`, `deque`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
   `path`, `time`, `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
   `physics`, `ui` and `exception` use their own namespaces, and so do the
   helpers `std` and `json` read and write float text with, in `float_text`,
@@ -368,13 +369,20 @@ fn filter<T, F>(xs: const T[:]) -> T[>..]
 fn fold<T, A, F>(xs: const T[:], acc: A) -> A   // acc = F(acc, x)
 fn sum<T>(xs: const T[:]) -> T                  // from default<T>()
 fn concat<T>(a: T[:], b: T[:]) -> T[>..]
+fn build<T, F>() -> T[>..]                      // the array F pushes to
 ```
 
 ```goose
 let squares = xs.map() { it * it };
 let evens = xs.filter() { it % 2 == 0 };
 let total = fold(xs, 0.0) { a, x => a + x };
+let odds = build<i64>() { out => for i in 5 { out.push(2 * i + 1); } };
 ```
+
+`build` fills an array where the caller wants it, with statements, in the
+middle of an expression. It is how a node of a recursive type gets its
+children in place ([reference](reference.md#trees-in-one-array)):
+`Json.Arr { kids: build<Json..>() { out => .. } }`.
 
 ### Arrays: in place
 
@@ -433,8 +441,8 @@ fn heap_pop<A>(xs: A&) -> T
 fn make_heap<A>(xs: A&)                         // O(n)
 ```
 
-A `[>..<]` is the natural heap and queue container; a limited `[..k]` field
-works as well.
+A `[>..<]` is the natural heap container; a limited `[..k]` field works as
+well. For a FIFO or double-ended queue, use [`deque`](#deque).
 
 The heap is binary, with the children of `i` at `2i + 1` and `2i + 2`. Its
 sifts move a hole instead of swapping elements. The element being placed
@@ -682,6 +690,43 @@ require it (§9.5). A dictionary holding writable slices can use
 `dictionary<u8[:], V>`, whether the underlying buffer is bound with `let`
 or `var`.
 
+### Interning string keys
+
+When the caller reuses its input buffer, a borrowed slice is not a persistent
+key. In the same module (`import dictionary;`), `string_interner` owns one
+copy of each distinct byte string and assigns it a dense `i64` ID:
+
+```goose
+var names = string_interner {};
+var line: u8[>..] = [];
+line.append("depth");
+let id = names.intern(line);     // 0; does not retain line
+line.clear();
+line.append("width");
+names.intern(line);              // 1
+print(names.resolve(id));        // depth
+```
+
+| Operation | Result |
+|---|---|
+| `names.intern(s)` | Existing ID for equal bytes, or the next ID starting at zero. |
+| `names.lookup(s)` | ID, or `-1` without inserting. |
+| `names.resolve(id)` | Read-only `const u8[:]` view; aborts if `id` is negative or at least `names.count()`. |
+| `names.count()` | Number of distinct spellings. |
+
+The arena and its end offsets grow only; resolving an ID does not copy the
+string, and the view stays valid across further insertions. IDs are local to
+the owner: the same number can name another spelling in another interner.
+Neither IDs nor views should be used to recover a spelling after its owner
+goes out of scope. Empty strings, embedded zeros and non-UTF-8 bytes are
+ordinary keys; equality does not normalize text. There is no deletion or
+eviction. Scope the owner to the lifetime of the symbol table, and bound
+untrusted input if the set of distinct names may grow without limit. Treat
+its fields as implementation details. The [interactive calculator](../samples/17_calc.goose)
+uses these IDs to index a separate array of variable values.
+
+### Reference values
+
 A value can be a reference if it is optional: `Cell?`, or a link into a
 pool such as `Cell&<u32 in cells>?`. The unused slots hold `default<V>()`,
 which a non-optional reference does not have. `insert` over an existing key
@@ -705,6 +750,51 @@ if c { c.v += 1; }
 The default of an enum is its first variant, so an enum value declares one
 that has a default first: `enum Option<T> { None, Some { v: T } }` works for
 any fixed-size `T`, while with `Some` first `Option<Cell&>` has no default.
+
+## deque
+
+`import deque;` provides a double-ended queue. Use it for a worklist, sliding
+window, or a breadth-first search where queued items should occupy space
+proportional to the peak frontier, not to the number ever enqueued.
+
+```goose
+import deque;
+
+fn main() {
+    var pending = deque<i64> {};
+    pending.push_back(10);     // ordinary work joins the back
+    pending.push_back(20);
+    pending.push_front(30);    // urgent work goes first
+    while pending.count != 0 { print(pending.pop_front()); }
+}
+// 30
+// 10
+// 20
+```
+
+| Operation | Behavior |
+|---|---|
+| `q.count` | Number of live elements (read-only). |
+| `q.push_front(v)`, `q.push_back(v)` | Copy a value onto the given end. |
+| `q.pop_front()`, `q.pop_back()` | Remove and return that end's value. Abort if empty. |
+| `q.at(i)` | Read the value at logical index `i` from the front. Abort unless `0 <= i < q.count`. |
+| `let a, b = q.as_slices();` | Two writable slices, in order; either can be empty. |
+| `q.clear()` | Empty the queue and shrink its backing array to length zero. |
+
+The backing array is a ring. Pops, indexed reads, and obtaining the slices
+take O(1); pushes take amortized O(1), copying the ring when it fills.
+Pops reuse slots without shrinking; the array length stays below twice the
+peak live count until cleared. A fixed-width stream therefore needs no more
+queue storage after the initial fill. Do not set `count` or use the
+implementation fields `head` and `slots` directly.
+
+Elements must be fixed-size and normally copyable; no default value is
+required. Popping a record copies the record; popping a reference returns
+the stored reference, not a copy of its pointee. For linear or self-relative
+values, queue a suitable index into a separately owned pool instead.
+Treat slices as views of the *current* elements: consume them before
+structurally changing or clearing the queue, because later operations can
+reuse their slots. To modify a value in place, write through these views.
 
 ## Migrating from reusable
 

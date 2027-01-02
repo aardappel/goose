@@ -1,6 +1,6 @@
 // An interactive calculator: reads a line, tokenizes it, parses it by
 // recursive descent straight to a value, and prints the result. Variables
-// are kept in a dictionary, so `x = 3 * (2 + y)` works. The tokens, the
+// are keyed by interned names, so `x = 3 * (2 + y)` works. The tokens, the
 // cursor and the line are locals of `evaluate`, and the tokenizer and the
 // recursive-descent functions are nested inside it, using those as free
 // variables instead of passing them around. Errors are the interesting
@@ -25,7 +25,16 @@ enum Token {
     End,
 }
 
-var vars = dictionary<u8[..16], f64> {};
+// The REPL clears its input after each line. Intern only assigned names, so
+// variable keys own their spelling without a fixed maximum name length.
+var names = string_interner {};
+var values: f64[>..] = [];
+
+fn set_var(name: const u8[:], value: f64) {
+    let id = names.intern(name);
+    if id == values.len { values.push(value); }
+    else { values[id] = value; }
+}
 
 // The message for a stray operator, built outside the parsing cycle (a
 // function in a recursive cycle cannot own a builder) and constructed
@@ -62,7 +71,6 @@ fn evaluate(line: u8[:]) -> f64, u8[] {
             if ascii::is_alpha(c) {
                 let start = i;
                 while i < line.len && ascii::is_alpha(line[i]) { i++; }
-                guard i - start <= 16 else { return 0.0, "name too long" from evaluate; }
                 tokens.push(Token.Name { at: start as i32, len: (i - start) as i32 });
                 continue;
             }
@@ -80,11 +88,7 @@ fn evaluate(line: u8[:]) -> f64, u8[] {
     fn peek_op_at(i: i64, c: u8) -> bool { match tokens[i] { Op o => o.c == c, _ => false } }
     fn peek_end() -> bool { match tokens[pos] { End => true, _ => false } }
 
-    fn name_key(t: Token.Name) -> u8[..16] {
-        var k: u8[..16] = [];
-        k.append(line[t.at..t.at + t.len]);
-        return k;
-    }
+    fn spelling(t: Token.Name) -> const u8[:] { line[t.at..t.at + t.len] }
 
     // expr := term (('+' | '-') term)*
     recursive fn parse_expr() -> f64 {
@@ -135,9 +139,9 @@ fn evaluate(line: u8[:]) -> f64, u8[] {
         match t {
             Num n => n.v,
             Name nm => {
-                let v = vars.get(name_key(nm));
-                guard v else { return 0.0, str("unknown variable '", line[nm.at..nm.at + nm.len], "'") from evaluate; }
-                v
+                let id = names.lookup(spelling(nm));
+                guard id >= 0 else { return 0.0, str("unknown variable '", spelling(nm), "'") from evaluate; }
+                values[id]
             },
             Op o => { return 0.0, unexpected(o.c) from evaluate; },
             End => { return 0.0, "unexpected end of input" from evaluate; },
@@ -152,7 +156,7 @@ fn evaluate(line: u8[:]) -> f64, u8[] {
                 pos = 2;
                 let v = parse_expr();
                 guard peek_end() else { return 0.0, "trailing input" from evaluate; }
-                vars.insert(name_key(nm), v);
+                set_var(spelling(nm), v);
                 return v, "";
             },
             _ => {},
@@ -164,8 +168,8 @@ fn evaluate(line: u8[:]) -> f64, u8[] {
 }
 
 fn main() {
-    vars.insert("pi", PI);
-    vars.insert("e", 2.718281828459045);
+    set_var("pi", PI);
+    set_var("e", 2.718281828459045);
     print("calc: expressions, `name = expr`, `quit`");
     var line: u8[>..] = [];
     loop {

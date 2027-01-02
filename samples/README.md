@@ -69,7 +69,7 @@ run as part of the test suite.
 
 | Sample | What it shows |
 |---|---|
-| [17_calc](17_calc.goose) | An interactive calculator: tokens as fixed-mode enum values; recursive descent that computes values directly, through functions nested in `evaluate` that share its locals; variables in a dictionary; every error reported by one `return ... from`. Run with `calc < data/calc.stdin`. |
+| [17_calc](17_calc.goose) | An interactive calculator: tokens as fixed-mode enum values; recursive descent that computes values directly, through functions nested in `evaluate` that share its locals; persistent variable names in a string interner; every error reported by one `return ... from`. Run with `calc < data/calc.stdin`. |
 | [18_json](18_json.goose) | A JSON parser and printer: variable-mode nodes in one pool with 4-byte relative links, the parser state as locals of `parse` shared by the nested recursive functions, deep errors with positions, pretty and compact rendering, key and index lookups. |
 | [19_vm](19_vm.goose) | A stack bytecode VM: a fixed-mode enum per instruction, a `match` dispatch loop, a disassembler, two hand-assembled programs. |
 
@@ -99,6 +99,12 @@ run as part of the test suite.
 | Sample | What it shows |
 |---|---|
 | [26_file_tree](26_file_tree.goose) | A directory tree: the nodes are kept in a stdlib `slot_pool` and passed around as references. Each directory's entries are one run of 4-byte `in nodes.items` links in a stdlib `slice_pool`, and a run is grown in place or moved by `realloc_slice`. `rm -r` returns slots and runs to the pools, `mv` relinks, and the pools' counts show the reuse. |
+
+## Trees in one array
+
+| Sample | What it shows |
+|---|---|
+| [36_nested_tree](36_nested_tree.goose) | A directory tree whose entries hold their own sub-entries as an array, so that the whole tree is one run of bytes with no links and no pool. A recursive parser builds it in place, returning an array that lies inside the entry one level up; totals are filled in once the children are there; an error leaves every level at once. Also a walk, a path lookup that goes past whole directories without reading them, a rebuild without some entries, and the tree saved and verified as it is. |
 
 ## Linear handles
 

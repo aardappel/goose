@@ -79,9 +79,9 @@ is built.
 * [Independently owned dynamic data](design/owning_dynamic_data.md): an
   editor's open documents in slice pools, and what could follow: extensions of
   the pool, a stack for each element, and memory that the program does not own.
-* [Nested growth](design/nested_growth.md): building a recursive tree, such as
-  a JSON tape, in place on one stack by growing a container on the open path. A
-  proposal.
+* [Nested growth](design/nested_growth.md): trees built in place in one array
+  (spec §3.4): how the feature does on real algorithms, against pools of linked
+  nodes, and what could still be added.
 * [Column arrays](design/soa.md): a struct-of-arrays storage. A proposal, with
   measurements of what programs can write today.
 * [Slicing sequential arrays](design/sequential_slicing.md): what may still be
@@ -103,9 +103,10 @@ is built.
 * [Parallel loops](design/child_threads.md): writes whose disjointness would
   have to be proven, what the lanes do not lower or compute slowly, and uneven
   work on the thread pool.
-* [Goose code on the GPU](design/gpu.md): loops and functions as compute
-  shaders, and Goose in place of GLSL. A proposal, with measurements of what
-  a trip to the GPU costs beside `par simd for`.
+* [Goose code on the GPU](design/gpu.md): a GLSL shader's declarations
+  written from Goose types, and `gpu fn`: Goose functions as compute, vertex
+  and fragment shaders beside GLSL. A plan, with measurements of what a trip
+  to the GPU costs beside `par simd for`.
 * [Coroutines](design/coroutines.md): yields in blocks and inside expressions,
   smaller frames, references into a frame, cleanup across a wait, and the
   library on top.

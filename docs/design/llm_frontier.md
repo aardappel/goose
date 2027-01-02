@@ -791,15 +791,20 @@ buffers of fixed-size elements indexed by a thread's own index, no recursion,
 no allocation and no pointers in data. [gpu.md](gpu.md) is the note on
 compiling Goose for the GPU. It measures what a trip there costs beside
 `par simd for`, sets out what such code needs (32-bit numbers, a layout both
-sides agree on, a rule for floats), and compares the forms it could take, for
-computation and for shading.
+sides agree on, a rule for floats), and gives the form chosen for
+computation and for shading: a function compiled as a shader, beside GLSL,
+and no qualifier on a loop.
 
-What bears on claims is its [section on aborts](gpu.md#34-aborts). An abort
+What bears on claims is its [section on aborts](gpu.md#64-aborts). An abort
 has no form on a GPU, so code compiled for one has to be `abortfree`, or has
 to record a failing check for the program to report. With `abortfree`, a
-kernel has no access out of bounds, by proof. And `gpu fn` could itself be a
-claim: inferred for every function, reported, and pinned by the word
-([gpu.md](gpu.md#43-kernel-functions-that-the-program-dispatches)).
+kernel has no access out of bounds, by proof. Such a function is declared
+`gpu fn` ([gpu.md](gpu.md#6-gpu-fn-a-goose-function-as-a-shader)), which
+implies `abortfree` and adds rules for numbers: no doubles, and every 64-bit
+integer proven to fit 32 bits. Called on the CPU, the word changes nothing
+that the function computes, as rule 4 of
+[section 1.2](#12-rules-for-a-new-claim) asks. Run as a shader, its floats
+are the device's, and the word is there to say so.
 
 ## 10. Pools: the stale read
 
@@ -890,7 +895,7 @@ should be read the same way.
 | [6](#6-termination) termination | the reader | medium | a program that asks |
 | [10](#10-pools-the-stale-read) generations | pools without `linear` | a library | a program that asks |
 | [8.3](#83-explicit-simd-types) SIMD types | library kernels | large | a kernel that `simd for` cannot express |
-| [9](#9-the-same-loop-bodies-on-a-gpu) GPU kernels | programs with such kernels | a few thousand lines ([gpu.md](gpu.md#6-both-uses)) | the order in [gpu.md](gpu.md#7-recommendation) |
+| [9](#9-the-same-loop-bodies-on-a-gpu) GPU kernels | programs with such kernels | a few thousand lines ([gpu.md](gpu.md#9-the-pieces)) | the plan in [gpu.md](gpu.md#10-implementation-plan) |
 
 Of the neighbouring documents, [local_index_types.md](local_index_types.md)
 has steps of known size for contexts that are emptied or live in a worker, and

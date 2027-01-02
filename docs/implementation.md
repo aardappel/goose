@@ -498,7 +498,9 @@ roots. The `TypeCheck` constructor:
   copies the globals at the spawn (spec §11.2), so it may read only those
   initialized by then;
 * then checks `main`, then every other `thread_fn`, and finally the eligible
-  functions that nothing reached (`CheckUnreached`).
+  functions of the program and its local packages that nothing reached
+  (`CheckUnreached`). A library module is checked whole where it is the
+  program (`test/library_modules.py`).
 
 That last check covers only top-level functions with fully annotated
 parameters and no generics. Unused generic and nested bodies are checked only
@@ -798,10 +800,9 @@ validate them, and compute the derived properties every later pass reads:
   as a C struct, with the tail's header last. A root owner is not a frame object;
 * `validated`, which is false while the instantiation is being built and so
   detects a struct or enum that contains itself by value, and per variant
-  `vbuilt`, which does the same for a variant type held by value in a
-  payload of its own enum (`BuildVariant` validates a variant's payload
-  when the enum's build reaches it, or earlier where such a payload holds
-  the variant). The pointee of a reference or slice waits (`laterpointees`)
+  `vbuilt`: `BuildVariant` validates a variant's payload once, when the
+  enum's build reaches it, or earlier where a payload of the same enum holds
+  the variant by value. The pointee of a reference or slice waits (`laterpointees`)
   until the outermost instantiation being built is done. So an
   instantiation that is still being built is always one that the type at
   hand contains by value, never one that a reference leads back to (§3.4).
@@ -811,6 +812,44 @@ validate them, and compute the derived properties every later pass reads:
   after `A`;
 * concrete field types; defaults are checked at each construction site
   (`CheckDefaultInit`), with declaration-scope bindings and caller effects.
+
+**Recursive types** (§3.4). The elements of a variable array wait as a
+pointee does, but only until the outermost instantiation that may lead back
+to itself by value is done (`RecursiveBuild::elems`, `EndRecursiveBuild`).
+`MayRecurse` answers "may" from the declarations alone, before any of them is
+instantiated, so a program without such types is built as if they did not
+exist. An instantiation whose elements did lead back to it is marked
+`recursive`. Its `flat`, `holdslinear` and `hasframe` depend on types that
+were not finished when its own fields were walked, so it stays `pending`
+until `EndRecursiveBuild` computes them for the whole group, to a fixpoint.
+It is always variable-class, since a variable array or a variable-mode enum
+is part of it. A variant can hold itself without ever holding its whole
+enum, and a leaf of a recursive enum need never hold itself.
+`FieldRun::recursivevariant` records that distinction for the variant's
+own layout and walkers.
+
+A field may also be of an enum still being built, in variable mode, or of a
+struct or variant that leads to one (`Unfinished`): `ClassOf` answers
+variable for it, which is what it will be, and `ValidateType` refuses it in a
+fixed-mode position or as an element of a fixed or limited array. Once the
+group is built, `ValuesEnd` finds the instances that have a value that ends,
+as the least fixpoint of "each of my fields does, and for an enum, those of
+one variant", where an array does since it can be empty; the rest are errors.
+`HeldDirectly` then marks the variants whose payload reaches their own enum
+other than through an array (`EnumInst::holdsself`), and refuses a resizable
+type on such a cycle. Every such cycle passes through a variant so marked,
+since the errors above leave no cycle of structs alone. `ZeroEnds` tells
+whether the all-zero bytes of a missed `qpoll` are a value of the type.
+
+A question about a type asks the same of its fields' types, and here that
+could go round for ever. `AnyFieldOf` and `EachFieldOf` therefore keep the
+field runs of recursive types that the walk has entered, by the function
+doing the walking (`RecursiveWalk`), and enter each once. That is sound for a
+walk whose finding does not depend on the way it got to a type. While such a
+walk is open, no cache keeps an answer found inside it, since it was found
+without the part being walked. A type instantiated in the middle of a walk
+starts its own (`FreshQuery`). A walk that keeps its own record of what it
+has seen uses `EachFieldAgain`.
 
 A declaration whose fields name it with a larger type argument each round
 (spec §3.2) would be instantiated without end: by value through recursion,
@@ -3140,7 +3179,13 @@ outermost member on the call path (`CycleHead`, following
 marked `incycle` and its cycle is linked under that member. A variable of
 non-fixed class in scope in any of those frames is an error at that
 frame's call, since every activation would keep it on a data stack of its
-own (§7.8). A by-value non-fixed parameter is always in scope there. A
+own (§7.8). The one exception is the named result, which is on its
+destination's stack. Which local that is follows from all the returns, so
+the error is kept with the local (`HoldLocal`, `Frame::heldlocals`) until the
+body is checked, and then dropped if codegen will place that local at the
+destination (`ResultLocals`, which asks `NamedResultOf` as `DetectNrvo` does,
+and wants a result type the local is stored as). A by-value non-fixed
+parameter is always in scope there. A
 local whose own initializer calls into the cycle also holds its stack
 across the call, because the local is built in place. Each frame counts
 the calls into a cycle it has been inside, and once the local's type is
@@ -3161,18 +3206,25 @@ of their own, and includes the head that an `if`, `match`, `while` or
 construction is caught after the fact: `NoteTemp` compares the frame's
 count of calls into the cycle before and after the check of an array or
 struct literal of non-fixed class, and of `print` and `str`, as
-`CheckCycleInit` does for an initializer.
+`CheckCycleInit` does for an initializer. A literal that `LandsInPlace`, as
+the value of a `return` or a part of a literal that is one, or as an element
+pushed into the named result, takes no stack and is left alone.
 
 The call's own non-fixed result is checked by its position
 (`CycleCallResult`, `BuiltInPlace`). Following each joining frame's path
 outward from its call, through the constructs whose value is the call's
 value, the path must reach one of these:
 
-* a `return` (or the body's tail) of the same result types, where codegen
-  forwards the result to the caller's destination (for a long-distance
-  return, into its channels);
-* a `push` or `append`, which builds the result at the receiver's top (and
-  which §1.3(4) then rejects as a growth the callee makes).
+* a `return` (or the body's tail) of result types that codegen forwards to
+  the caller's destination (for a long-distance return, into its channels):
+  the same types, or ones the call can build as (`LandsAs`, the checker's
+  mirror of `CallBuildsAt` and `GenAdtAdapted`);
+* an element or field of a literal that itself lands in one of these places,
+  where the call `LandsAs` the slot's type;
+* a `push` or `append`, which builds the result at the receiver's top. For a
+  receiver from outside the cycle, §1.3(4) then rejects this as a growth the
+  callee makes. The named result is the activation's own array, so the callee
+  cannot reach it, and there is nothing to reject.
 
 Anywhere else, the caller takes a temporary for the result before the
 call. A function value's body and a default are checked in frames of their
@@ -4296,6 +4348,41 @@ computing a path that C might read later. These distinctions matter in the
 presence of aliases (`Snapshot`, `IndexLoc`, `GenSlice`, `Assign::CgStmt`,
 `EmitDispatch`):
 
+* A check that a release build needs has succeeded, on the values it is
+  about, before anything that comes after it in that order has an effect,
+  fails or relies on it, on every path that needs the check. The bounds
+  check pass relies on this: a passed check is a fact for all that follows
+  (`BCE::CheckedFacts`, §5), so in `a[i] + a[a[i]]` the second `a[i]` has no
+  check of its own. The generator keeps it by printing a check where it is
+  due as a statement of its own, and only the checked value goes into the
+  text of the expression; text that held the check would run it where the
+  expression ends up, after the statements of later operands. The checks of
+  slices, capacities and relative references are `if` statements where they
+  are made; those of an index, a conversion to an index type and a division
+  go through `CodeGen::Check` and `CodeGen::Checked`, and in the lanes of a
+  `simd for` are statements that `Spmd` prints. A division whose check cannot
+  fail (`safediv`) stays in the text. `test/operand_order.py` compares
+  constructs with two operands to the same operands written out as
+  statements.
+* The indices on the path to the sequence of a `for` are evaluated once, but
+  the references and slices on it are loaded again on each iteration (spec
+  §6.5), so the checks of the indices run once as statements where they are
+  due and again with the path (`GenLoc`). This is where the rule above is
+  known not to hold yet. The bounds check pass judges the path once, before
+  the loop, and leaves both checks out where the first iteration needs none,
+  though the body may point a reference on the path at a shorter array
+  (`bce_for_rebound_row`); and the array under an index that calls something,
+  and the elements of a slice, are read before the loop and not again
+  (`for_repointed_call_index`, `for_repointed_slice_element`). The three
+  fixtures are expected failures.
+* A debug build's own checks (overflow, `as`) stay in the text of their
+  expression, so where two operands fail, the later one's error can be the
+  one reported, and where a later operand leaves, none may be. No other check
+  is left out because of them.
+* An operand's read may stay in the text of its expression, to run where that
+  ends up, unless a later operand may write what it reads: where that one
+  calls something, holds a control expression or moves a linear value out of
+  its variable (`HasStmts`), the earlier value goes to a C variable first.
 * An earlier scalar or fixed by-value argument is sampled before later
   operands or arguments run. A reference or slice samples its address or
   view; it does not copy the storage it reaches. Later permitted writes to
@@ -6037,7 +6124,19 @@ Layout details needed for byte/C compatibility (`FixedSize`, `LayoutFields`,
 * **Bytes values** (variable class) are self-describing byte images held as
   a `uint8_t *` to the value's start; a field behind a variable-size field
   is reached by a cursor that walks the intervening sizes (`FieldPtr`,
-  `SizeX`, with a generated `gs_size_<T>` walker per dynamic type).
+  `SizeX`, with a generated `gs_size_<T>` walker per dynamic type). A
+  variable array whose elements are of a recursive type (§3.4), or arrays of
+  one, has the bytes they take behind its count (`BytesWord`), so its size is
+  two loads. Without that, `for` over the children of a node would walk every
+  subtree twice, once for the loop's own step, and a walk of the whole tree
+  would take time in its size times its depth. Building one reserves the word
+  and patches it once the elements are there (`ReserveBytesWord`,
+  `PatchBytesWord`, `EmitPrefixPatch`). The payload of a variant that
+  `holdsself` has the bytes it takes in front in the same way (`SizeWord`):
+  `OpenVariant` writes the tag and reserves the word, `CloseVariant` patches
+  it, and `PayloadAt` is where the payload starts. As a direct cycle always
+  passes through such a variant, the size of any part of a value is found
+  without following the cycle.
 * **Resizable values** are a header in the owning frame (`gs_rhdr { base,
   len }`) with the elements on a data stack. A frame object is instead the C
   struct of the fixed fields, with the tail's header (or nested frame
@@ -6285,8 +6384,9 @@ results: `EnsureEr` compiles a second, `_er` twin of the callee that emits
 raw elements plus a count, so that `v.append(f())` is contiguous. The twin
 builds a resizable named result in the run itself (`DetectNrvo`), and copies
 a variable-array one into it on return. A callee without a twin (a builtin,
-a dispatch, a `return from` target, or one whose named variable array holds
-self-relative references, which a copy cannot take) delivers the value form,
+a dispatch, a `return from` target, or one whose named variable array must
+stay in place because it holds self-relative references or the function
+is in a recursive cycle) delivers the value form,
 and the receiver slides the length prefix out with one `memmove`
 (`EmitSlidePrefix`); an inlined body does the same for such a named result. A `T[]` result that ends up in a slot of
 another length storage is re-prefixed afterwards (`EmitReprefix`). A
@@ -6393,7 +6493,11 @@ the slot's layout (`CallBuildsAt`). That is the case for:
 * the result's own layout, for the same type;
 * a variable array's elements, as a run or behind the slot's length prefix
   (`EmitReprefix`);
-* a resizable function result, copied from behind a header of its own;
+* a resizable function result as a variable array of the same elements,
+  whose prefix is reserved in front of the run the callee builds and patched
+  after it (`EmitPrefixPatch`). This is what puts the children a recursive
+  builder returns straight into their parent (§7.8). Into any other array it
+  is copied from behind a header of its own;
 * a builtin's resizable result, behind a variable array's prefix
   (`EmitStr`, `OpenRzDest`).
 
@@ -6437,7 +6541,8 @@ destination from its declaration on, and its return writes only the count.
 A return of any other value (`[]`, `str(...)`, a parameter, a call's
 result) keeps the local there, provided that building that value cannot
 reach the local (`MayReachLocal`: the value names neither the local nor a
-variable whose provenance may lead into it, and the local is not captured).
+variable whose provenance may lead into it, and makes no call where the local
+is captured).
 Such a value is an exit that finds the local in front of it (see **Exits**
 below). The local counts as a construction open on the destination from its
 declaration on, so the value is built behind the local's elements and moved
@@ -6452,7 +6557,8 @@ elements and patches it at the return (`EmitPrefixPatch`). The elements are
 moved up only when a varint prefix outgrows its one reserved byte. The same
 binding is made for an *inlined* callee's named result that reaches a
 construction context, which is what keeps §7.3's guarantee for the small
-builders the optimizer inlines. A function that is the target of a
+builders the optimizer inlines, also where a resizable one reaches a variable
+array's slot. A function that is the target of a
 `return from` binds its named result too: a value returned to it from
 below is moved over the named result at the catch (§6.6).
 
@@ -6473,11 +6579,15 @@ follow the value. That entry top is declared where the scope begins, once
 an exit needs it (`ScopeTop0`, `DstTop0`). An exit at statement level emits
 nothing more.
 
-**Abandoned whole assignments** (`Abandoning`, `EmitAbandons`). A whole
-assignment of a resizable puts its stack's top back at the array's base and
-builds the new contents there (§4.4). An exit taken while they are built
-leaves the array empty. While the right-hand side is emitted, the assignment
-registers the array's stack, base and count with the innermost scope
+**Abandoned pushes and whole assignments** (`Abandoning`, `EmitAbandons`). A
+whole assignment of a resizable puts its stack's top back at the array's base
+and builds the new contents there (§4.4). An exit taken while they are built
+leaves the array empty. An exit taken while an element is built for a `push`,
+or a run for an `append`, leaves the array as it was before (§4.3): its count
+is stored only once they are complete, and the top goes back to where it was.
+While the right-hand side, the element or the run is emitted, the statement
+registers the array's stack, that top and, for an assignment, the count with
+the innermost scope
 (`CScope::abandons`), and an exit leaving that scope (`EmitExitRestores`:
 a `return`, `break`, `continue`, a return leaving an inlined body, and a
 propagating `return from`) puts the top back at the base and the count at 0,
@@ -6485,7 +6595,13 @@ before any defer runs. The normal path emits nothing. The top cannot go back
 where a value was built after the array's partial contents on its stack: the
 exit's own value, or a `return from` value in flight. The array then lies in
 a destination the exit hands that value, a named result say, which the value
-leaves behind (§7.3), so it is left as it is. The stacks such a value may be
+leaves behind (§7.3), so it is left as it is. A return of the named result
+itself from inside an element being built for it keeps the array and drops
+only that element (`AbandonElems`, which looks no further out than the scope
+the return ends in). A push through a reference can use the same destination
+under another name. The return compares the stacks at run time, and an
+enclosing construction shares its top in memory with an inlined builder
+(`ShareConsTop`). The stacks such a value may be
 on are the one the exit's value was landed on and, where the exit leaves the
 function, its destinations and the channels of the `return from` targets a
 propagation may be headed for (`gs_fdst_*`). The array's stack is compared
@@ -6568,6 +6684,10 @@ the checks, for measurement only.
 A fixed relative aggregate's `gs_lret` channel is a pointer to the target's
 receiving storage, saved and restored at target entry/exit. The nonlocal
 return constructs through it, and the catch has no value to copy.
+Where the target is in a recursive cycle, a call among the returned values may
+itself end in a return to another activation of it, over the same channels. The
+return then keeps its values in locals and stores them into the channels once
+all of them are there (`GenFromReturn`).
 A nonfixed value is built at its channel's top, which the return records
 first (`gs_fval_<id>_<i>`). The calls it unwinds may have built things
 there, in the destination that the target handed them: a named result, part
@@ -6697,7 +6817,15 @@ gives it rather than reading past the image.
 
 Codegen generates these per type, on demand:
 
-* `gs_size_<T>`: the byte size of a dynamic value.
+* `gs_size_<T>`: the byte size of a dynamic value. For a recursive ADT, the
+  sizes of its fixed-size variants that fit an `int32_t` come from a table
+  by tag. A `switch` handles the others, with one case for those that walk
+  alike. A walk over a tree calls itself between an element and the step
+  past it, so the C compiler cannot thread the step's jump with the one
+  its `match` made, as it does in a plain loop. The table takes 3 to 40%
+  off a full walk of a JSON document, the more so the better its variants
+  can be predicted. In a plain
+  loop over other ADTs it cost a tenth instead (`bench/goose/records_var.goose`), so those keep the `switch`.
 * `gs_eq_<T>`: structural equality. It is a `memcmp` for gap-free fixed
   types of more than four scalars, and for canonical-encoding bytes values
   that hold no floats, pads or runtime-capacity limited arrays. Otherwise
@@ -6715,7 +6843,15 @@ Codegen generates these per type, on demand:
   equal on both sides by then.
 * `gs_verify_<T>`: the `from_bytes` verifier. It is one framing pass for fixed
   elements, and for variable elements a framing pass that sets an
-  element-start bitmap, followed by a link pass.
+  element-start bitmap, followed by a link pass. A value of a recursive type
+  is checked by a function calling itself (`VerifyPartFn`), which also
+  compares the bytes stored for an array's elements, or for a payload, with
+  those they take. It
+  refuses an image nested deeper than `MAX_IMAGE_DEPTH` (1000), since the
+  image decides how much native stack that takes: 120 to 280 bytes a level for
+  a JSON value, and a Windows program's main thread has 1 MB unless it is
+  linked with more, as `goose build` does. The other walkers recurse
+  as deep as the value, which a program of the same recursion built.
 * The tag enums.
 
 Text rendering (`codegen_render.h`) formats scalars through `gs_fmt_*`,
@@ -6973,7 +7109,9 @@ local, and the top is stored once after them (`MarkConsBegin`,
 `ConsRegion`). Nothing may grow or shrink that stack while the value is
 under construction (§3.10), so nothing else that names the stack moves its
 top meanwhile, and every call among the field initializers syncs the top,
-whatever the call reaches.
+whatever the call reaches. The exception is a `return ... from` among them,
+whose channel may be on that stack: the constructions it leaves are written
+through memory (`uncachedcons`).
 
 **Fills and stores.** `resize(n, v)` of a resizable fills the new slots
 through a cursor of its own and stores the top once. Where every

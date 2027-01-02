@@ -38,6 +38,12 @@
 #ifdef _MSC_VER
 #include <intrin.h>
 #endif
+#ifdef __GLIBC__
+#include <limits.h>
+#include <malloc.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace goose {
 using namespace std;

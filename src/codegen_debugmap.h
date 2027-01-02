@@ -22,6 +22,10 @@
 //                  "fixed": true, "variants": [ { "name": "Circle", "tag": 0,
 //                  "fields": [ ... ] } ] } ] }
 //
+// A type that holds values of itself (spec §3.4) has "recursive": true, and
+// a variant whose payload stores its size has "sized": true: where the bytes
+// of a variable-size value have a size that the types do not show (C.2).
+//
 // "c" is the C spelling a debugger shows; "line" and "end" are the lines a
 // local is in scope from and to, inclusive. A function's locals are what
 // its body names, temporaries excluded: those have no Goose name.
@@ -139,17 +143,19 @@ inline void CodeGen::MapType(TypeExpr *t) {
     if (t->kind == TY_STRUCT) {
         auto si = SI(t);
         Append(s, "\"kind\": \"struct\", \"variable\": ",
-               si->sclass == SC_FIXED ? "false" : "true", ",\n      ");
+               si->sclass == SC_FIXED ? "false" : "true",
+               si->recursive ? ", \"recursive\": true" : "", ",\n      ");
         fields(si->st->fields, si->ftypes);
     } else {
         auto ei = EIOf(t);
         Append(s, "\"kind\": \"enum\", \"fixed\": ", ei->allfixed ? "true" : "false",
-               ",\n      \"variants\": [");
+               ei->recursive ? ", \"recursive\": true" : "", ",\n      \"variants\": [");
         auto &vs = ei->en->variants;
         for (size_t v = 0; v < vs.size(); v++) {
             s += v ? ",\n        { \"name\": " : "\n        { \"name\": ";
             JsonQuote(s, vs[v].name);
-            Append(s, ", \"tag\": ", v, ", ");
+            Append(s, ", \"tag\": ", v, SizeWord(ei, v) ? ", \"sized\": true" : "",
+                   ei->runs[v].recursivevariant ? ", \"recursive\": true" : "", ", ");
             fields(vs[v].fields, v < ei->vftypes.size() ? ei->vftypes[v] : vector<TypeExpr *>());
             s += " }";
         }

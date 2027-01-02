@@ -565,14 +565,61 @@ their references cannot cross worker/queue boundaries; workers may create local
 owners but cannot directly or transitively use root globals (§11.2). Unused root
 globals do not restrict a worker. See Appendix C.2 for the private representation.
 
-No type contains itself by value, either directly or through what it
-contains (fields, payloads in either ADT mode, variant types, array
-elements), since it would then be part of itself. A type may refer to
-itself, since a reference or a slice is fixed-size whatever it points at:
-an ADT's payload may link to its own ADT or one of its variants, and a type
-behind a reference may contain the type holding the reference
-(`enum List { Nil, Cons { v: i64, next: List? } }`, or `struct A { b: B? }`
-with `struct B { a: A }`).
+**Recursive types.** A type may refer to itself, since a reference or a
+slice is fixed-size whatever it points at: an ADT's payload may link to its
+own ADT or one of its variants, and a type behind a reference may contain
+the type holding the reference (`enum List { Nil, Cons { v: i64, next:
+List? } }`, or `struct A { b: B? }` with `struct B { a: A }`).
+
+A type may also contain itself by value, in two ways, each also by way of
+the other types it contains:
+
+* as the elements of a `T[]` (or `T[u8]`, `T[varint]` and so on), which may
+  be empty;
+* directly, as a field of an ADT's payload that holds the ADT in variable
+  mode, where another variant does not.
+
+```goose
+struct Member { key: u8[varint], val: Json.. }
+enum Json {
+    Null,
+    Num { v: f64 },
+    Str { s: u8[varint] },
+    Arr { kids: Json..[] },
+    Obj { members: Member[] },
+}
+enum Expr {
+    Num { v: f64 },
+    Neg { e: Expr.. },
+    Add { l: Expr.., r: Expr.. },
+}
+```
+
+Such a type is always variable-size. A value of it is a whole tree in one
+run of bytes, each node followed by what it holds in depth-first order,
+with no references and nothing to allocate per node. It is copied, compared,
+printed, and turned into an image and back (§12) as any variable value is.
+Each array of such elements, and each payload that holds its own ADT
+directly, also stores how many bytes it takes (Appendix C.2), so that going
+past a value, to the next one in a `for` or to the field behind it, takes the
+same time however much is inside it.
+
+Containing itself is an error for a type
+
+* of which no value would ever end: a struct that is always part of itself,
+  or an ADT that each of its variants holds;
+* in a place of one size: a fixed-mode ADT (`l: Expr`), or the elements of a
+  `T[k]` or `T[..k]`, which has all its slots whatever is in them;
+* that would be resizable and holds itself directly: what grows would change
+  the size stored for each payload around it.
+
+The array inside a value is a `T[]`, which has the elements it was built
+with (§4.4), and a value held directly is as final: a tree grows only while
+it is built, at the one place that is at the end of its bytes. A recursive
+function builds one in place by returning a literal with the results of its
+own calls in it, or a `T[>..]` it pushes them into (§7.8), and a `T[>..]`
+that is not itself inside a tree grows as any other, by whole subtrees. The
+fixed-size fields of a value in a tree stay assignable.
 
 ### 3.5 Algebraic data types
 
@@ -601,7 +648,8 @@ containing declaration:
   copy does not keep self-relative references (`in pool` references copy
   fine).
 * **variable mode** (`x: Shape..`) — size = tag + the actual variant's
-  payload. The class is variable (or resizable, if the stored variant's
+  payload (with that one's size in between where it holds the ADT itself,
+  §3.4). The class is variable (or resizable, if the stored variant's
   payload contains a resizable tail). A variable-mode value may have
   interior references into the payload, but its variant may **never be
   replaced in place**, except by a whole assignment of a resizable ADT
@@ -985,7 +1033,10 @@ array/pool* as the location storing it.
 * Because they are position-independent, structures linked by self-relative
   references can be serialized or mapped directly: `to_bytes(a)` writes an
   array's image out, `bytes_of(a)` views it without copying, and
-  `from_bytes<T[>..]>(bytes)` verifies one back in (§12).
+  `from_bytes<T[>..]>(bytes)` verifies one back in (§12). Only links to
+  outer elements and their tagged payloads round-trip. A tree with nullable
+  links to nested parents can store those links as null and set them
+  after reading the tree.
   Without verification, the arriving bytes
   would be the one place where a reference could enter the program
   unproven (§9.4). Verification is also why a `bytes_of` view is never
@@ -1473,7 +1524,8 @@ Literal forms usable in any construction context:
   being filled in by generic code (a `sum`'s accumulator, a hash table's
   empty slots). A type that contains a non-optional reference without a
   declared default, an ADT in its variant 0, has no default value, and
-  `default<T>()` for it is a compile error. (The zero value a missed
+  `default<T>()` for it is a compile error. Neither has an ADT whose variant
+  0 holds the ADT itself (§3.4). (The zero value a missed
   `qpoll` or `qget<T>(ms)` yields, §11.2, is all zeros; the two agree
   except where a field declares a non-zero default.) A type that is not fixed-size has a default value too.
   A literal's `..` gives that default value to a field, but `default<T>()`
@@ -1509,6 +1561,10 @@ fits before writing outside its available slots. When the result's length
 is not available before evaluating it, temporary construction for this
 capacity check is permitted. This exception concerns a bounded receiver;
 it does not permit staging an ordinary fresh result for a resizable one.
+
+An exit (`return`, `break`, `continue`) taken inside an element being
+pushed, or a run being appended, leaves the array with the elements it had
+before that call: what was built of the new one is no part of it.
 
 Copying an *already-constructed* value (an explicit `copy`, a by-value
 argument from fixed storage, or the repeated value of a fill) is an ordinary
@@ -3419,7 +3475,8 @@ requirements. Recursion is opt-in and annotated:
   reference (§7.1) is an error in any of them, since the back edges need
   its roots before its returns are checked.
 * Most importantly, **no function in the cycle may call into the cycle
-  while one of its nonfixed locals is in scope**.
+  while one of its nonfixed locals is in scope**, other than the one its
+  result is built in (**Results built in place**, below).
 
 A call into the cycle is any call that can lead back to the caller: the
 back edge, and every other call reaching a member of the cycle. A nonfixed
@@ -3445,6 +3502,46 @@ pools, or one struct of references to several tables, A.6). The compiler
 checks every call into a cycle in call-graph order; recursion depth then
 only consumes native call stack.
 
+**Results built in place.** A nonfixed result is built where the caller
+wants it (§7.3), on a stack that is not the activation's own: in a tree,
+that is the end of the tree so far. So these take no stack per activation,
+and may be in scope, or under construction, at a call into the cycle:
+
+* the local that every `return` of the function hands back, where it is
+  placed at the return destination (a named result, §7.3), of the result's
+  own type or a `T[>..]` for a `T[]` result;
+* the literal a `return` constructs its result with, and any literal that
+  is a part of it.
+
+The call's own result may then be pushed or appended into such a local, or
+be an element or a field of such a literal, where it is built in place in
+turn:
+
+```goose
+struct Dir { name: u8[varint], files: i64, sub: Dir[] }
+
+recursive fn dirs(depth: i64) -> Dir[>..] {
+    var out: Dir[>..] = [];
+    for i in depth {
+        out.push(Dir { name: str("d", i), files: i, sub: dirs(i) });
+    }
+    return out;
+}
+```
+
+A block passed to a function that builds and returns an array, as the
+standard library's `build` does, fills the function's result in the same
+way: `Dir { .., sub: build<Dir>() { out => .. } }`. While an element is
+being built for an array, that array cannot grow (§1.3(4)), so nothing
+inside a call that builds part of a tree can add to the tree's containers
+further out: which one grows at any time follows from the nesting of the
+calls, and is checked when compiling. The parent is in the bytes before its
+children, so a function has to know what it builds before the first call
+that builds a part of it. A tree whose parent is known only once its first
+child is there, such as a binary node for `a + b` with `a` parsed already, is
+built bottom up instead, with links in a pool, or given a shape that follows
+the order of the text (a sum with a list of terms).
+
 **Temporaries.** The same holds for the unnamed nonfixed values of the
 statement that makes the call: **at a call into the cycle, no nonfixed
 value of the enclosing statement may be live**. Each such value lives on a
@@ -3459,33 +3556,36 @@ forbids:
   takes of its argument (§4.1);
 * (b) the call nested inside a nonfixed value under construction: in an
   element or field initializer of an array or struct literal of nonfixed
-  class, in the argument of a by-value nonfixed parameter, which is built in
-  the parameter's slot (§7.2) as a local's initializer is in the local
-  (`use(make(walk(n - 1)))` for `fn use(a: i64[>..])`, or an `if` one of whose
-  branches makes the call), or in an argument of `print` or `str`, whose text
-  is being rendered (`format` is not such a value: its text goes into the
-  storage it is given);
+  class that is not part of the function's result, in the argument of a
+  by-value nonfixed parameter, which is built in the parameter's slot (§7.2)
+  as a local's initializer is in the local (`use(make(walk(n - 1)))` for
+  `fn use(a: i64[>..])`, or an `if` one of whose branches makes the call), or
+  in an argument of `print` or `str`, whose text is being rendered (`format`
+  is not such a value: its text goes into the storage it is given);
 * (c) a nonfixed temporary evaluated earlier in the same statement, whether
   or not something has consumed it since. A temporary lives to the end of
   its statement. So does a temporary built by the head of a construct the
   call is inside (an `if` condition, a `match` scrutinee, a `while`
   condition, a `for` sequence), since the head runs in the scope around the
   construct;
-* (d) the call's own nonfixed result anywhere except in these two
-  positions:
-  * as the whole value of a `return` of the same result type (including
-    when it reaches the `return` through the branches of an `if` or
-    `match` and a block's tail, or is returned by `return … from`), where
-    it is built in the caller's destination;
-  * pushed or appended in place into resizable storage owned outside the
-    cycle, where it is built at that storage's top. §1.3(4) then rejects
-    this wherever a function of the cycle grows that storage, as every
-    function appending into it does.
+* (d) the call's own nonfixed result anywhere except in these positions:
+  * as the whole value of a `return` of the same result type, or of one its
+    bytes can be written as (a `T[>..]` or any `T[]` for another of them,
+    a variant for its variable-size ADT), including when it reaches the
+    `return` through the branches of an `if` or `match` and a block's tail,
+    or is returned by `return … from`. It is then built in the caller's
+    destination;
+  * as an element or a field, of such a type, of a literal that is part of
+    the function's result;
+  * pushed or appended in place into the function's named result, or into
+    resizable storage owned outside the cycle, where it is built at that
+    storage's top. §1.3(4) then rejects this wherever a function of the
+    cycle grows that same storage, as every function appending into an
+    array from outside the cycle does.
 
   Anywhere else, such as an argument, an operand, a dropped statement
-  value, an element of a literal, or a value assigned (which §4.4 rejects
-  as well), the result needs a destination temporary taken before the call
-  and held across it.
+  value, or a value assigned (which §4.4 rejects as well), the result needs
+  a destination temporary taken before the call and held across it.
 
 The compiler reports each case with the call and the value. The
 alternatives are to evaluate the value in a statement of its own before the
@@ -5046,6 +5146,8 @@ point. Indices become free again when the owning scope exits (sequential
 reuse), so a function called after a local's block has ended may use that
 local's index again. This is what lets a recursive cycle's functions own
 scratch (§7.8).
+A named result, and a literal constructing a result, have no index of their
+own: they are on their destination's stack (§7.3).
 A pending nonfixed return's destination stack is part of the in-use set
 from the call site until the value is received. This is also what makes
 `return from` safe (§7.9). N = the maximum index + 1 reached anywhere.
@@ -5419,7 +5521,9 @@ relative of the Linda tuple-space / coordination style.
 * **Typed queues**: conceptually there is one queue per flat element type.
   `qput(v) -> bool`, `qget<T>() -> T` (blocking), `qpoll<T>() -> T, bool`
   (non-blocking; the bool says whether a value was received; on a miss the
-  value is T's zero value: zeroed scalars, empty arrays, variant 0),
+  value is T's zero value, with zeroed scalars, empty variable arrays and
+  variant 0 of each ADT reached. Each such ADT must have a first variant
+  and that variant must not hold the ADT itself directly, §3.4),
   `qget<T>(ms: i64) -> T, bool` (like `qpoll`, after waiting at most `ms`
   milliseconds; zero or less does not wait) and `qlimit<T>(n: i64)` select
   the queue by type. Queues are stored outside stack memory
@@ -5710,7 +5814,7 @@ The language's own functions:
 | `qlimit<T>(n)` | a queue's limit of messages (§11.2) |
 | `to_bytes(a) -> u8[>..]`, `to_bytes(a, out)` | an array's image (a varint byte count, then its element region), either fresh or appended to a growable `u8` array (§3.9) |
 | `bytes_of(a) -> const u8[:]` | the element region alone, as a view: no copy, and never writable |
-| `from_bytes<T[>..]>(b: u8[:]) -> T[>..], bool` | a *verified* array from an untrusted image; empty and `false` if it is not one. Also builds `T[>..<]` and the `T[]` family |
+| `from_bytes<T[>..]>(b: u8[:]) -> T[>..], bool` | a *verified* array from an untrusted image; empty and `false` if it is not one, or if it has values of a recursive type (§3.4) nested more than 1000 deep. Also builds `T[>..<]` and the `T[]` family |
 | `embed_shader(path)` or `embed_shader(stage, source, …) -> const u8[:]` | compile-time GLSL compilation to a static shader blob; graphics extension, detailed in the implementation notes, section 3.14 |
 | `embed_file(path) -> const u8[:]` | the bytes of a file, read when the program is compiled, as a view of static data; `path` is a string literal (or a `let`/`const` global holding one), relative to the file with the call; each distinct file is read once |
 | `src_file() -> const u8[:]` | the base name of the file that contains the call, a view of static data. In a default, the call that left the argument out (`docs/design/call_location.md`) |
@@ -6049,6 +6153,13 @@ scope entry. No other runtime state exists.
   own takes that byte only as a value of its own, and takes no byte behind
   its ADT's tag (§3.4).
 * `T[]` family: length field (of the declared storage type) then elements.
+  Where the elements are of a recursive type (§3.4), or are arrays of one,
+  the length is followed by the number of bytes the elements take, as a
+  `u32` (a `u64` for a `T[u64]`), and then the elements.
+  A variant type is recursive if its own fields can lead back to that
+  variant, independently of the other variants of the ADT.
+  Building one whose elements take more aborts, as a length out of range
+  does (§9.3).
 * `T[..k]`: length field (smallest unsigned type fitting `k`), then `k`
   element slots (uninitialized until first written).
 * `T[..]`: capacity then length (both `u32` default), then capacity slots.
@@ -6056,7 +6167,11 @@ scope entry. No other runtime state exists.
   `u8` for up to 256 variants, otherwise `u16` in the current C backend.
   Fixed mode: tag, then payload area of max size (trailing padding
   uninitialized, never read). ADT variable mode: tag, then the actual
-  variant's payload.
+  variant's payload. A payload with a value of its own ADT in it other than
+  in an array's elements (§3.4) is preceded by the bytes it takes, as a
+  `u32`; building a larger one aborts (§9.3). They belong to the ADT: a value
+  of the variant's own type does not have them, and a reference to the
+  payload leads to what is behind them.
 * varint: §3.6 (ULEB128; zigzag where signed).
 * Reference: one pointer, except the fat form for resizables below.
   Optional: 0 = null. Self-relative: signed offset
@@ -6142,9 +6257,9 @@ count is that header's `len`, so its tail cannot be referenced either.
   specialization or a hidden argument, as is the destination request's kind
   (one value vs element run, §7.3). The callee writes data at the
   destination's top and returns the outermost metadata (lengths/counts) in
-  registers; in the element-run form it emits only raw elements. Because
-  in-flight return data carries no inline header above the caller's live
-  data, `v.append(f())` is always contiguous.
+  registers. In the element-run form it emits only raw elements. When
+  `v.append(f())` receives a packed array in value form, the caller slides
+  the elements over its prefix (§4.3). Either way the result is contiguous.
 * Hidden arguments follow the declared arguments in this order: free-variable
   references (§7.5), then destination/target stack identities. The `return from`
   discriminant is a single thread-local int, not a signature argument: 0 means
