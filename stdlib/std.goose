@@ -79,7 +79,7 @@ extern pure fn ctz(x: u64) -> i64 = "gs_ctz";
 // instruction where the C compiler has one), and mul_wide both halves from
 // one multiplication. Multi-precision arithmetic multiplies 64-bit limbs
 // with it.
-extern fn mul_hi(a: u64, b: u64) -> u64 = "gs_mul_hi";
+extern pure fn mul_hi(a: u64, b: u64) -> u64 = "gs_mul_hi";
 extern fn bits_detail::mul_wide(a: u64, b: u64, lo: u64&) -> u64 = "gs_mul_wide";
 fn mul_wide(a: u64, b: u64) -> u64, u64 {
     var lo: u64 = 0;
@@ -1886,7 +1886,7 @@ fn float_text::mul_wide(a: u64, b: u64) -> u64, u64 {
 }
 
 // 2^53: the integers up to it are exact in binary64.
-let float_text::MAX_EXACT: u64 = 9007199254740992;
+const float_text::MAX_EXACT: u64 = 9007199254740992;
 
 // v * 10^e, in steps of an exact power of ten.
 fn float_text::scale(v: f64, e: i64) -> f64 {
@@ -2032,10 +2032,28 @@ extern fn float_text::shortest_digits(x: f64, out: u8[:], point: i64&) -> i64 = 
 // ulps of it. With v = m * 2^k, v steps an ulp at a time until the exact
 // value lies within the halfway points to its neighbours, ties going to the
 // even m. Each comparison is exact, in big integers.
+// Truncates to at most 768 significant digits + 1 sticky digit so big
+// integers stay within 128 u32 limbs (stackless, usable inside par for).
 fn float_text::round_exact(text: u8[:], from: i64, to: i64, e10: i64, v: f64) -> f64 {
-    var digits: u32[>..] = [];
+    var digits:        u32[..128] = [];
+    var kept:          i64        = 0;
+    var dropped_after: i64        = 0;
+    var sticky = false;
     for c in text[from..to] {
-        if c != '.' { big_mul_add(digits, 10, c - '0'); }
+        if c == '.' { continue; }
+        if kept == 0 && c == '0' { continue; }
+        if kept < 768 {
+            big_mul_add(digits, 10, c - '0');
+            kept += 1;
+        } else {
+            dropped_after += 1;
+            if c != '0' { sticky = true; }
+        }
+    }
+    var exp10 = e10 + dropped_after;
+    if sticky {
+        big_mul_add(digits, 10, 1);
+        exp10 -= 1;
     }
     // m below 2^53, k from -1074, the subnormals' exponent, to 971, the
     // largest finite double's.
@@ -2045,17 +2063,18 @@ fn float_text::round_exact(text: u8[:], from: i64, to: i64, e10: i64, v: f64) ->
         m = MAX_EXACT - 1;
         k = 971;
     } else if v > 0.0 {
-        var e: i32 = 0;
-        let f = frexp(v, e);
-        m = (f * 9007199254740992.0) as! u64;
-        k = e - 53;
-        if k < -1074 {
-            m >>= -1074 - k;
+        let b = bits_of(v);
+        let be = ((b >> 52) & 0x7FF) as! i64;
+        if be == 0 {
+            m = b & 0xFFFFFFFFFFFFF;
             k = -1074;
+        } else {
+            m = (b & 0xFFFFFFFFFFFFF) | 0x10000000000000;
+            k = be - 1075;
         }
     }
     loop {
-        let up = compare_exact(digits, e10, 2 * m + 1, k - 1);
+        let up = compare_exact(digits, exp10, 2 * m + 1, k - 1);
         if up > 0 || (up == 0 && m % 2 == 1) {
             m++;
             if m == MAX_EXACT { m = MAX_EXACT / 2; k++; }
@@ -2064,8 +2083,8 @@ fn float_text::round_exact(text: u8[:], from: i64, to: i64, e10: i64, v: f64) ->
         }
         if m == 0 { break; }
         // Below a power of two the neighbour is half as far.
-        let down = if m == MAX_EXACT / 2 && k > -1074 { compare_exact(digits, e10, 4 * m - 1, k - 2) }
-                   else { compare_exact(digits, e10, 2 * m - 1, k - 1) };
+        let down = if m == MAX_EXACT / 2 && k > -1074 { compare_exact(digits, exp10, 4 * m - 1, k - 2) }
+                   else { compare_exact(digits, exp10, 2 * m - 1, k - 1) };
         if down < 0 || (down == 0 && m % 2 == 1) {
             m--;
             if m < MAX_EXACT / 2 && k > -1074 { m = 2 * m + 1; k--; }
@@ -2129,9 +2148,9 @@ fn float_text::shl_wide(h: u64, l: u64, s: i64) -> u64, u64 {
 
 // D * 10^e10 against h * 2^p: -1, 0 or 1 as it is below, equal to or above.
 fn float_text::compare_exact(digits: u32[:], e10: i64, h: u64, p: i64) -> i64 {
-    var a: u32[>..] = [];
+    var a: u32[..128] = [];
     a.append(digits);
-    var b: u32[>..] = [];
+    var b: u32[..128] = [];
     b.push(h as! u32);
     if h >> 32 > 0 { b.push((h >> 32) as! u32); }
     if e10 >= 0 { big_mul_pow5(a, e10); } else { big_mul_pow5(b, -e10); }
@@ -2143,7 +2162,7 @@ fn float_text::compare_exact(digits: u32[:], e10: i64, h: u64, p: i64) -> i64 {
 // zero limbs on top: zero has none.
 
 // x = x * m + a.
-fn float_text::big_mul_add(x: u32[>..]&, m: u32, a: u32) {
+fn float_text::big_mul_add(x: u32[..128]&, m: u32, a: u32) {
     var carry: u64 = a;
     for &limb in x {
         let t = limb as u64 * m + carry;
@@ -2154,7 +2173,7 @@ fn float_text::big_mul_add(x: u32[>..]&, m: u32, a: u32) {
 }
 
 // x = x * 5^e.
-fn float_text::big_mul_pow5(x: u32[>..]&, e: i64) {
+fn float_text::big_mul_pow5(x: u32[..128]&, e: i64) {
     var k = e;
     while k >= 13 { big_mul_add(x, 1220703125, 0); k -= 13; }
     var m: u32 = 1;
@@ -2163,7 +2182,7 @@ fn float_text::big_mul_pow5(x: u32[>..]&, e: i64) {
 }
 
 // x = x * 2^e.
-fn float_text::big_shl(x: u32[>..]&, e: i64) {
+fn float_text::big_shl(x: u32[..128]&, e: i64) {
     var k = e;
     while k >= 31 { big_mul_add(x, 0x80000000, 0); k -= 31; }
     big_mul_add(x, (1 as u32) << k, 0);
@@ -2185,7 +2204,7 @@ fn float_text::big_cmp(a: u32[:], b: u32[:]) -> i64 {
 // two u64s, the high half first, the top bit set. 10^q is that times 2^(e - 127)
 // for the e with 2^e <= 10^q < 2^(e + 1). Printed by scripts/pow10_table.py
 // (Go's strconv and Wuffs hold the same table).
-let float_text::POW10_128_MIN = -348;
+const float_text::POW10_128_MIN: i64 = -348;
 
 const float_text::POW10_128: u64[1392] = [
     0xFA8FD5A0081C0288, 0x1732C869CD60E453, 0x9C99E58405118195, 0x0E7FBD42205C8EB4,   // 1e-348, 1e-347
